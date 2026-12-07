@@ -221,3 +221,25 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# SpesaScan - Segreti e configurazioni locali
+.env
+.env.*
+local.settings.json
+
+# Node.js / TypeScript / Build & macOS
+node_modules/
+dist/
+build/
+.DS_Store
+
+# SpesaScan - Segreti e configurazioni locali
+.env
+.env.*
+local.settings.json
+
+# Node.js / TypeScript / Build & macOS
+node_modules/
+dist/
+build/
+.DS_Store

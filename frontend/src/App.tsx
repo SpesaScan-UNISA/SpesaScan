@@ -1,5 +1,6 @@
-﻿import { useState, type FormEvent } from 'react';
+﻿import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { LabelOcrScanner } from './components/LabelOcrScanner';
+import { decodeBarcodeFromImage } from './services/barcodeImageService';
 import './App.css';
 
 interface ProductData {
@@ -61,6 +62,8 @@ export default function App() {
   const [barcode, setBarcode] = useState('');
   const [product, setProduct] = useState<ProductData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [decodingBarcodePhoto, setDecodingBarcodePhoto] = useState(false);
+  const [detectedFromPhoto, setDetectedFromPhoto] = useState<string | null>(null);
   const [notFoundCode, setNotFoundCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -102,12 +105,38 @@ export default function App() {
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setDetectedFromPhoto(null);
     void searchProduct(barcode);
   };
 
   const handleSampleClick = (sampleCode: string) => {
     setBarcode(sampleCode);
+    setDetectedFromPhoto(null);
     void searchProduct(sampleCode);
+  };
+
+  const handleBarcodePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setDecodingBarcodePhoto(true);
+    setError(null);
+    setNotFoundCode(null);
+    setDetectedFromPhoto(null);
+
+    try {
+      const decodedCode = await decodeBarcodeFromImage(file);
+      setBarcode(decodedCode);
+      setDetectedFromPhoto(decodedCode);
+      await searchProduct(decodedCode);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Impossibile leggere il codice a barre dalla foto.';
+      setError(message);
+    } finally {
+      setDecodingBarcodePhoto(false);
+      e.target.value = '';
+    }
   };
 
   const displayName = product?.name || product?.product_name || 'Nome prodotto non disponibile';
@@ -154,7 +183,7 @@ export default function App() {
       <main className="container">
         <section className="hero-intro">
           <h2>Controlla cosa metti nel carrello</h2>
-          <p>Inserisci il codice a barre di un prodotto alimentare per verificare ingredienti, allergeni, additivi e profilo nutrizionale.</p>
+          <p>Inserisci il codice a barre di un prodotto alimentare oppure scatta una foto per verificare ingredienti, allergeni, additivi e profilo nutrizionale.</p>
         </section>
 
         <section className="card">
@@ -180,11 +209,73 @@ export default function App() {
                   required
                 />
               </div>
-              <button type="submit" className="btn-primary" disabled={loading}>
+              <button type="submit" className="btn-primary" disabled={loading || decodingBarcodePhoto}>
                 {loading ? 'Analisi in corso...' : 'Scansiona'}
               </button>
             </div>
           </form>
+
+          <div
+            style={{
+              marginTop: '0.85rem',
+              paddingTop: '0.85rem',
+              borderTop: '1px solid #DCE4E8',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '0.75rem',
+            }}
+          >
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.55rem 0.95rem',
+                borderRadius: '10px',
+                backgroundColor: '#DDF3EF',
+                border: '1px solid #11796F',
+                color: '#0D625B',
+                fontWeight: 600,
+                fontSize: '0.9rem',
+                cursor: loading || decodingBarcodePhoto ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+              {decodingBarcodePhoto ? 'Lettura codice a barre...' : 'Scatta o carica foto codice a barre'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                capture="environment"
+                onChange={handleBarcodePhotoChange}
+                disabled={loading || decodingBarcodePhoto}
+                style={{ display: 'none' }}
+              />
+            </label>
+
+            <span style={{ color: '#526477', fontSize: '0.85rem' }}>
+              Formati accettati: <strong>JPG / JPEG, PNG</strong>
+            </span>
+          </div>
+
+          {detectedFromPhoto && (
+            <div
+              style={{
+                marginTop: '0.75rem',
+                padding: '0.5rem 0.85rem',
+                borderRadius: '8px',
+                backgroundColor: '#DDF3EF',
+                color: '#0D625B',
+                fontSize: '0.88rem',
+                fontWeight: 500,
+              }}
+            >
+              Codice a barre rilevato dalla foto: <strong>{detectedFromPhoto}</strong>
+            </div>
+          )}
 
           <div className="samples">
             <span>Prodotti di esempio:</span>
@@ -194,7 +285,7 @@ export default function App() {
                 type="button"
                 className="chip"
                 onClick={() => handleSampleClick(item.code)}
-                disabled={loading}
+                disabled={loading || decodingBarcodePhoto}
               >
                 {item.label}
               </button>
@@ -214,7 +305,7 @@ export default function App() {
               </svg>
             </span>
             <div>
-              <span className="alert-title">Errore di connessione al gateway</span>
+              <span className="alert-title">Avviso scansione</span>
               <p className="alert-body">{error}</p>
             </div>
           </div>

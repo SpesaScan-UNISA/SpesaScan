@@ -4,6 +4,7 @@ import './App.css';
 interface ProductData {
   barcode?: string;
   code?: string;
+  source?: string;
   name?: string;
   product_name?: string;
   brand?: string;
@@ -15,6 +16,7 @@ interface ProductData {
   ingredientsText?: string;
   ingredients_text?: string;
   allergens?: string[] | string;
+  additives?: string[] | string;
   imageUrl?: string | null;
   image_url?: string;
   [key: string]: unknown;
@@ -29,10 +31,36 @@ const SAMPLE_BARCODES = [
   { label: 'Coca-Cola', code: '5449000000996' },
 ];
 
+function getNutriscoreTone(grade: string): 'success' | 'warning' | 'danger' | 'info' {
+  const normalized = grade.toUpperCase();
+  if (normalized === 'A' || normalized === 'B') return 'success';
+  if (normalized === 'C') return 'warning';
+  if (normalized === 'D' || normalized === 'E') return 'danger';
+  return 'info';
+}
+
+function getNovaTone(nova: number | string): 'success' | 'warning' | 'danger' | 'info' {
+  const num = Number(nova);
+  if (num === 1 || num === 2) return 'success';
+  if (num === 3) return 'warning';
+  if (num === 4) return 'danger';
+  return 'info';
+}
+
+function cleanTagList(raw: string[] | string | undefined, uppercase = false): string[] {
+  if (!raw) return [];
+  const items = Array.isArray(raw) ? raw : raw.split(',');
+  return items
+    .map((item) => item.trim().replace(/^[a-z]{2}:/i, '').replace(/-/g, ' '))
+    .filter(Boolean)
+    .map((item) => (uppercase ? item.toUpperCase() : item.charAt(0).toUpperCase() + item.slice(1)));
+}
+
 export default function App() {
   const [barcode, setBarcode] = useState('');
   const [product, setProduct] = useState<ProductData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [notFoundCode, setNotFoundCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const searchProduct = async (codeToSearch: string) => {
@@ -41,6 +69,7 @@ export default function App() {
 
     setLoading(true);
     setError(null);
+    setNotFoundCode(null);
     setProduct(null);
 
     try {
@@ -51,7 +80,7 @@ export default function App() {
       });
 
       if (response.status === 404) {
-        setError(`Nessun prodotto trovato per il codice a barre "${cleanCode}".`);
+        setNotFoundCode(cleanCode);
         return;
       }
 
@@ -85,89 +114,225 @@ export default function App() {
   const displayNutri = (product?.nutriscore || product?.nutriscore_grade || 'N/D').toString().toUpperCase();
   const displayNova = product?.novaGroup ?? product?.nova_group;
   const displayIngredients =
-    product?.ingredientsText || product?.ingredients_text || 'Elenco ingredienti non disponibile.';
+    product?.ingredientsText || product?.ingredients_text || 'Elenco ingredienti non disponibile per questo prodotto.';
   const displayImage = product?.imageUrl || product?.image_url;
 
-  const formattedAllergens = Array.isArray(product?.allergens)
-    ? product.allergens.length > 0
-      ? product.allergens.map((a) => a.replace(/^[a-z]{2}:/, '')).join(', ')
-      : 'Nessun allergene segnalato'
-    : product?.allergens || 'Nessun allergene segnalato';
+  const allergenList = cleanTagList(product?.allergens, false);
+  const additiveList = cleanTagList(product?.additives, true);
 
   return (
-    <main className="container">
-      <header className="header">
-        <h1>SpesaScan</h1>
-        <p className="subtitle">Analisi intelligente di etichette, ingredienti e allergeni</p>
-      </header>
-
-      <section className="card">
-        <form onSubmit={handleSubmit} className="search-form">
-          <input
-            type="text"
-            inputMode="numeric"
-            placeholder="Inserisci codice a barre (es. 3017620422003)"
-            value={barcode}
-            onChange={(e) => setBarcode(e.target.value)}
-            aria-label="Codice a barre"
-            required
-          />
-          <button type="submit" disabled={loading}>
-            {loading ? 'Ricerca...' : 'Scansiona'}
-          </button>
-        </form>
-
-        <div className="samples">
-          <span>Test rapido:</span>
-          {SAMPLE_BARCODES.map((item) => (
-            <button
-              key={item.code}
-              type="button"
-              className="chip"
-              onClick={() => handleSampleClick(item.code)}
-              disabled={loading}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {error && <div className="alert error">{error}</div>}
-
-      {product && (
-        <section className="card result">
-          <div className="result-header">
-            {displayImage && <img src={displayImage} alt={displayName} className="product-img" />}
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand-mark">
+            <span className="brand-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                <line x1="7" y1="8" x2="7" y2="16" />
+                <line x1="11" y1="8" x2="11" y2="16" />
+                <line x1="15" y1="8" x2="15" y2="16" />
+                <line x1="18" y1="8" x2="18" y2="16" />
+              </svg>
+            </span>
             <div>
-              <span className="badge">Codice: {product.barcode || product.code || barcode}</span>
-              <h2>{displayName}</h2>
-              <p className="brand">{displayBrand}</p>
-              <div className="scores">
-                <span className="pill">Nutri-Score: <strong>{displayNutri}</strong></span>
-                {displayNova && (
-                  <span className="pill">Gruppo NOVA: <strong>{displayNova}</strong></span>
-                )}
-              </div>
+              <h1 className="brand-title">SpesaScan</h1>
+              <p className="brand-tagline">Analisi intelligente di etichette, ingredienti e allergeni</p>
             </div>
           </div>
 
-          <div className="details-block">
-            <h3>Ingredienti</h3>
-            <p>{displayIngredients}</p>
-          </div>
+          <span className="env-pill">
+            <span className="env-dot" aria-hidden="true" />
+            Cloud API · Italy North
+          </span>
+        </div>
+      </header>
 
-          <div className="details-block">
-            <h3>Allergeni</h3>
-            <p>{formattedAllergens}</p>
-          </div>
-
-          <details className="raw-json">
-            <summary>Risposta JSON dal Gateway (debug / demo)</summary>
-            <pre>{JSON.stringify(product, null, 2)}</pre>
-          </details>
+      <main className="container">
+        <section className="hero-intro">
+          <h2>Controlla cosa metti nel carrello</h2>
+          <p>Inserisci il codice a barre di un prodotto alimentare per verificare ingredienti, allergeni, additivi e profilo nutrizionale.</p>
         </section>
-      )}
-    </main>
+
+        <section className="card">
+          <form onSubmit={handleSubmit}>
+            <label htmlFor="barcode-input" className="search-label">
+              Codice a barre prodotto (EAN / UPC)
+            </label>
+            <div className="search-form">
+              <div className="input-wrapper">
+                <span className="input-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </span>
+                <input
+                  id="barcode-input"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Es. 3017620422003"
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn-primary" disabled={loading}>
+                {loading ? 'Analisi in corso...' : 'Scansiona'}
+              </button>
+            </div>
+          </form>
+
+          <div className="samples">
+            <span>Prodotti di esempio:</span>
+            {SAMPLE_BARCODES.map((item) => (
+              <button
+                key={item.code}
+                type="button"
+                className="chip"
+                onClick={() => handleSampleClick(item.code)}
+                disabled={loading}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {error && (
+          <div className="alert error" role="alert">
+            <span className="alert-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </span>
+            <div>
+              <span className="alert-title">Errore di connessione al gateway</span>
+              <p className="alert-body">{error}</p>
+            </div>
+          </div>
+        )}
+
+        {notFoundCode && (
+          <div className="alert warning" role="status">
+            <span className="alert-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+            </span>
+            <div>
+              <span className="alert-title">Prodotto non presente nel catalogo ({notFoundCode})</span>
+              <p className="alert-body">
+                Il codice a barre non è stato trovato su Open Food Facts. Nella Fase 3 potrai scattare o caricare direttamente una foto dell&apos;etichetta per leggerla con OCR.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {product && (
+          <section className="card">
+            <div className="result-header">
+              {displayImage && (
+                <div className="product-img-frame">
+                  <img src={displayImage} alt={displayName} className="product-img" />
+                </div>
+              )}
+
+              <div className="result-meta">
+                <div className="meta-top">
+                  <span className="barcode-tag">EAN: {product.barcode || product.code || barcode}</span>
+                  <span className="source-tag">Open Food Facts</span>
+                </div>
+                <h3>{displayName}</h3>
+                <p className="brand-name">{displayBrand}</p>
+
+                <div className="scores-row">
+                  <span className={`metric-badge ${getNutriscoreTone(displayNutri)}`}>
+                    Nutri-Score: <strong>{displayNutri}</strong>
+                  </span>
+                  {displayNova !== undefined && displayNova !== null && displayNova !== '' && (
+                    <span className={`metric-badge ${getNovaTone(displayNova)}`}>
+                      Gruppo NOVA: <strong>{displayNova}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="details-grid">
+              <div className="detail-section">
+                <h4>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                    <line x1="16" y1="13" x2="8" y2="13" />
+                    <line x1="16" y1="17" x2="8" y2="17" />
+                  </svg>
+                  Ingredienti dichiarati
+                </h4>
+                <p className="ingredients-text">{displayIngredients}</p>
+              </div>
+
+              <div className="detail-section">
+                <h4>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  </svg>
+                  Allergeni
+                </h4>
+                <div className="badge-list">
+                  {allergenList.length > 0 ? (
+                    allergenList.map((allergen) => (
+                      <span key={allergen} className="tag-badge allergen">
+                        {allergen}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="tag-badge safe">Nessun allergene segnalato</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="detail-section">
+                <h4>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="16" x2="12" y2="12" />
+                    <line x1="12" y1="8" x2="12.01" y2="8" />
+                  </svg>
+                  Additivi rilevati
+                </h4>
+                <div className="badge-list">
+                  {additiveList.length > 0 ? (
+                    additiveList.map((additive) => (
+                      <span key={additive} className="tag-badge additive">
+                        {additive}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="tag-badge neutral">Nessun additivo rilevato</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <details className="raw-json">
+              <summary>Ispeziona risposta JSON dal Gateway (debug / demo)</summary>
+              <pre>{JSON.stringify(product, null, 2)}</pre>
+            </details>
+          </section>
+        )}
+      </main>
+
+      <footer className="footer">
+        SpesaScan · Architettura Serverless Cloud Computing (UNISA)
+      </footer>
+    </div>
   );
 }

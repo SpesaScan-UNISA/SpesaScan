@@ -47,28 +47,34 @@ export function LabelOcrScanner() {
         nutrizionale.
       </p>
 
-      <label
-        style={{
-          display: "inline-block",
-          padding: "0.7rem 1.25rem",
-          backgroundColor: loading ? "#526477" : "#11796F",
-          color: "#FFFFFF",
-          borderRadius: "10px",
-          cursor: loading ? "not-allowed" : "pointer",
-          fontWeight: 600,
-          fontSize: "0.95rem",
-        }}
-      >
-        {loading ? "Analisi in corso..." : "Scatta o carica foto etichetta"}
-        <input
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          capture="environment"
-          onChange={handleFileChange}
-          disabled={loading}
-          style={{ display: "none" }}
-        />
-      </label>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.75rem" }}>
+        <label
+          style={{
+            display: "inline-block",
+            padding: "0.7rem 1.25rem",
+            backgroundColor: loading ? "#526477" : "#11796F",
+            color: "#FFFFFF",
+            borderRadius: "10px",
+            cursor: loading ? "not-allowed" : "pointer",
+            fontWeight: 600,
+            fontSize: "0.95rem",
+          }}
+        >
+          {loading ? "Analisi in corso..." : "Scatta o carica foto etichetta"}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+            capture="environment"
+            onChange={handleFileChange}
+            disabled={loading}
+            style={{ display: "none" }}
+          />
+        </label>
+
+        <span style={{ color: "#526477", fontSize: "0.85rem" }}>
+          Formati accettati: <strong>JPG / JPEG, PNG</strong> (max 4 MB)
+        </span>
+      </div>
 
       {loading && statusMessage && (
         <div

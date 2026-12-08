@@ -34,6 +34,38 @@ const APIM_BASE_URL = (
 const APIM_SUBSCRIPTION_KEY =
   (import.meta.env.VITE_APIM_SUBSCRIPTION_KEY as string | undefined)?.trim() || "";
 
+const MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB (limite Document Intelligence F0)
+
+async function validateImageFile(file: File): Promise<"image/jpeg" | "image/png"> {
+  if (file.size === 0) {
+    throw new Error("Il file selezionato è vuoto.");
+  }
+
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    throw new Error("Immagine troppo grande: la dimensione massima consentita è 4 MB.");
+  }
+
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+
+  const isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  const isPng =
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47 &&
+    header[4] === 0x0d &&
+    header[5] === 0x0a &&
+    header[6] === 0x1a &&
+    header[7] === 0x0a;
+
+  if (isJpeg) return "image/jpeg";
+  if (isPng) return "image/png";
+
+  throw new Error(
+    "Formato non supportato: carica un'immagine valida in formato JPG/JPEG o PNG (non WebP)."
+  );
+}
+
 export async function analyzeLabelImage(
   file: File,
   onStatusChange?: (status: string) => void
@@ -42,6 +74,9 @@ export async function analyzeLabelImage(
     throw new Error("Configurazione mancante: VITE_APIM_SUBSCRIPTION_KEY non impostata.");
   }
 
+  const verifiedContentType = await validateImageFile(file);
+
+  // 1. Richiesta SAS URL temporaneo (Valet Key) tramite API Management
   onStatusChange?.("Inizializzazione caricamento sicuro...");
   const initRes = await fetch(`${APIM_BASE_URL}/ocr/upload-url`, {
     method: "POST",
@@ -49,7 +84,7 @@ export async function analyzeLabelImage(
       "Content-Type": "application/json",
       "Ocp-Apim-Subscription-Key": APIM_SUBSCRIPTION_KEY,
     },
-    body: JSON.stringify({ contentType: file.type || "image/jpeg" }),
+    body: JSON.stringify({ contentType: verifiedContentType }),
   });
 
   if (!initRes.ok) {
@@ -59,12 +94,13 @@ export async function analyzeLabelImage(
 
   const { jobId, uploadUrl } = (await initRes.json()) as UploadUrlResponse;
 
+  // 2. Upload diretto binario su Azure Blob Storage (container privato label-uploads)
   onStatusChange?.("Caricamento foto etichetta su Azure Storage...");
   const uploadRes = await fetch(uploadUrl, {
     method: "PUT",
     headers: {
       "x-ms-blob-type": "BlockBlob",
-      "Content-Type": file.type || "image/jpeg",
+      "Content-Type": verifiedContentType,
     },
     body: file,
   });
@@ -73,6 +109,7 @@ export async function analyzeLabelImage(
     throw new Error(`Caricamento su Blob Storage fallito (${uploadRes.status})`);
   }
 
+  // 3. Polling asincrono (Claim-Check) fino al completamento di Document Intelligence
   onStatusChange?.("Analisi OCR dell'etichetta in corso (Azure AI)...");
   for (let attempt = 0; attempt < 20; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -98,5 +135,5 @@ export async function analyzeLabelImage(
     }
   }
 
-  throw new Error("Timeout analisi OCR: riprova con un'immagine piÃ¹ nitida.");
+  throw new Error("Timeout analisi OCR: riprova con un'immagine più nitida.");
 }

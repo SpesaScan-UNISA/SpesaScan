@@ -1,4 +1,5 @@
 ﻿import { useState, type FormEvent } from 'react';
+import { LabelOcrScanner } from './components/LabelOcrScanner';
 import './App.css';
 
 interface ProductData {
@@ -201,6 +202,8 @@ export default function App() {
           </div>
         </section>
 
+        <LabelOcrScanner />
+
         {error && (
           <div className="alert error" role="alert">
             <span className="alert-icon" aria-hidden="true">
@@ -229,7 +232,7 @@ export default function App() {
             <div>
               <span className="alert-title">Prodotto non presente nel catalogo ({notFoundCode})</span>
               <p className="alert-body">
-                Il codice a barre non è stato trovato su Open Food Facts. Nella Fase 3 potrai scattare o caricare direttamente una foto dell&apos;etichetta per leggerla con OCR.
+                Il codice a barre non è stato trovato su Open Food Facts. Usa il riquadro <strong>Analisi Etichetta da Foto (Azure AI OCR)</strong> qui sopra per scattare o caricare una foto dell&apos;etichetta.
               </p>
             </div>
           </div>

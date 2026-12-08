@@ -1,14 +1,13 @@
-﻿name: Deploy Frontend to Azure Storage ($web)
+name: Deploy Frontend to Azure Storage ($web)
 
 on:
   push:
     branches:
-      
-main
-  paths:
-'frontend/**'
-'.github/workflows/deploy-frontend.yml'
-workflow_dispatch:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
@@ -18,32 +17,24 @@ jobs:
         working-directory: frontend
 
     steps:
-      
-name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      
-name: Setup Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-        cache: 'npm'
-        cache-dependency-path: frontend/package-lock.json
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      
-name: Install dependencies
-      run: npm ci
+      - name: Install dependencies
+        run: npm install
 
-      
-name: Build Vite React app
-      env:
-        VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
-        VITE_APIM_SUBSCRIPTION_KEY: ${{ secrets.VITE_APIM_SUBSCRIPTION_KEY }}
-      run: npm run build
+      - name: Build Vite React app
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_APIM_SUBSCRIPTION_KEY: ${{ secrets.VITE_APIM_SUBSCRIPTION_KEY }}
+        run: npm run build
 
-      
-name: Upload dist to Azure Storage $web
-      env:
-        AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}
-      run: |
-        az storage blob upload-batch \--destination '$web' \--source dist \--overwrite
+      - name: Upload dist to Azure Storage $web
+        env:
+          AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}
+        run: az storage blob upload-batch --destination '$web' --source dist --overwrite

@@ -14,6 +14,18 @@ interface IngredientsAnalyzerProps {
 const DEMO_SAMPLE_TEXT =
   "Acqua, zucchero, anidride carbonica, colorante E150d, acidificante acido citrico (E330), conservante sorbato di potassio (E202), edulcoranti acesulfame K (E950) e aspartame (E951), aromi naturali.";
 
+function getRiskBadgeClass(badge: AdditiveAnalysisItem["riskBadge"]): string {
+  if (badge === "vietato") return "tag-badge danger";
+  if (badge === "attenzione") return "tag-badge warning";
+  return "tag-badge success";
+}
+
+function getBannerClass(level: "basso" | "moderato" | "attenzione"): string {
+  if (level === "attenzione") return "rag-summary-banner attention";
+  if (level === "moderato") return "rag-summary-banner moderate";
+  return "rag-summary-banner low";
+}
+
 export function IngredientsAnalyzer({
   initialProductName = "",
   initialIngredientsText = "",
@@ -47,6 +59,21 @@ export function IngredientsAnalyzer({
     setPreferences((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const handleLoadDemo = () => {
+    setProductName("Bevanda gassata esempio");
+    setIngredientsText(DEMO_SAMPLE_TEXT);
+    setResult(null);
+    setError(null);
+  };
+
+  const handleReset = () => {
+    setProductName("");
+    setIngredientsText("");
+    setAllergyInput("");
+    setResult(null);
+    setError(null);
+  };
+
   const handleAnalyze = async () => {
     const cleaned = ingredientsText.trim();
     if (!cleaned) {
@@ -61,6 +88,7 @@ export function IngredientsAnalyzer({
 
     setLoading(true);
     setError(null);
+    setResult(null);
 
     try {
       const data = await analyzeIngredientsWithRag({
@@ -83,129 +111,61 @@ export function IngredientsAnalyzer({
     }
   };
 
-  const getRiskBadgeStyle = (badge: AdditiveAnalysisItem["riskBadge"]) => {
-    if (badge === "vietato") {
-      return { backgroundColor: "#FEE2E2", color: "#991B1B", border: "1px solid #FCA5A5" };
-    }
-    if (badge === "attenzione") {
-      return { backgroundColor: "#FEF3C7", color: "#92400E", border: "1px solid #FCD34D" };
-    }
-    return { backgroundColor: "#DDF3EF", color: "#0D625B", border: "1px solid #99D5C9" };
-  };
-
-  const getOverallBannerStyle = (level: "basso" | "moderato" | "attenzione") => {
-    if (level === "attenzione") {
-      return { backgroundColor: "#FEF2F2", borderLeft: "4px solid #DC2626", color: "#7F1D1D" };
-    }
-    if (level === "moderato") {
-      return { backgroundColor: "#FFFBEB", borderLeft: "4px solid #D97706", color: "#78350F" };
-    }
-    return { backgroundColor: "#DDF3EF", borderLeft: "4px solid #11796F", color: "#0D625B" };
-  };
-
   return (
-    <section
-      style={{
-        backgroundColor: "#FFFFFF",
-        borderRadius: "16px",
-        padding: "24px",
-        marginTop: "24px",
-        boxShadow: "0 4px 16px rgba(15, 23, 42, 0.06)",
-        border: "1px solid #E2E8F0",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-        <div>
-          <span
-            style={{
-              backgroundColor: "#DDF3EF",
-              color: "#0D625B",
-              fontSize: "0.75rem",
-              fontWeight: 700,
-              padding: "4px 10px",
-              borderRadius: "999px",
-              letterSpacing: "0.03em",
-            }}
-          >
-            AZURE AI SEARCH + OPENAI RAG (EFSA / UE)
-          </span>
-          <h2 style={{ margin: "8px 0 4px 0", color: "#0F172A", fontSize: "1.25rem" }}>
-            Analisi Intelligente Ingredienti & Additivi
-          </h2>
-          <p style={{ margin: 0, color: "#475569", fontSize: "0.9rem" }}>
-            Verifica additivi alimentari (E-xxx), Dose Giornaliera Ammissibile (ADI), allergeni e compatibilità dietetica con fonti normative verificate.
-          </p>
-        </div>
+    <section className="card">
+      <div className="card-header">
+        <div className="additive-header">
+          <div>
+            <span className="card-eyebrow">AZURE AI SEARCH + OPENAI RAG (EFSA / UE)</span>
+            <h2 className="card-title">Analisi Intelligente Ingredienti &amp; Additivi</h2>
+            <p className="card-subtitle">
+              Verifica additivi alimentari (E-xxx), Dose Giornaliera Ammissibile (ADI), allergeni e
+              compatibilità dietetica con fonti normative verificate.
+            </p>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setProductName("Bevanda gassata esempio");
-            setIngredientsText(DEMO_SAMPLE_TEXT);
-            setResult(null);
-            setError(null);
-          }}
-          style={{
-            backgroundColor: "#F0F4F8",
-            color: "#0D625B",
-            border: "1px solid #CBD5E1",
-            borderRadius: "10px",
-            padding: "8px 12px",
-            fontSize: "0.82rem",
-            fontWeight: 600,
-            cursor: "pointer",
-          }}
-        >
-          Carica etichetta demo
-        </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleLoadDemo}
+            disabled={loading}
+          >
+            Carica etichetta demo
+          </button>
+        </div>
       </div>
 
-      <div style={{ marginTop: "16px", display: "grid", gap: "12px" }}>
+      <div className="form-stack">
         <div>
-          <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, color: "#334155", marginBottom: "4px" }}>
+          <label htmlFor="rag-product-name" className="field-label">
             Nome prodotto (opzionale)
           </label>
           <input
+            id="rag-product-name"
             type="text"
+            className="text-input"
             value={productName}
             onChange={(e) => setProductName(e.target.value)}
             placeholder="Es. Biscotti integrali o testo estratto da OCR"
-            style={{
-              width: "100%",
-              boxSizing: "border-box",
-              padding: "10px 12px",
-              borderRadius: "10px",
-              border: "1px solid #CBD5E1",
-              backgroundColor: "#F8FAFC",
-              fontSize: "0.95rem",
-            }}
           />
         </div>
 
         <div>
-          <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, color: "#334155", marginBottom: "4px" }}>
+          <label htmlFor="rag-ingredients-text" className="field-label">
             Lista ingredienti
           </label>
           <textarea
+            id="rag-ingredients-text"
             rows={4}
+            className="textarea-input"
             value={ingredientsText}
             onChange={(e) => setIngredientsText(e.target.value)}
             placeholder="Incolla gli ingredienti o usa il testo rilevato da codice a barre / foto OCR..."
-            style={{
-              width: "100%",
-              boxSizing: "border-box",
-              padding: "10px 12px",
-              borderRadius: "10px",
-              border: "1px solid #CBD5E1",
-              backgroundColor: "#F8FAFC",
-              fontSize: "0.95rem",
-              fontFamily: "inherit",
-            }}
           />
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
-          <span style={{ fontSize: "0.85rem", fontWeight: 600, color: "#334155" }}>Preferenze:</span>
+        <div className="chip-row">
+          <span className="field-label">Preferenze:</span>
           {(
             [
               ["vegan", "Vegano"],
@@ -218,166 +178,177 @@ export function IngredientsAnalyzer({
               <button
                 key={key}
                 type="button"
+                className={`chip${active ? " active" : ""}`}
                 onClick={() => togglePreference(key)}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: "999px",
-                  fontSize: "0.82rem",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  backgroundColor: active ? "#11796F" : "#F0F4F8",
-                  color: active ? "#FFFFFF" : "#334155",
-                  border: active ? "1px solid #0D625B" : "1px solid #CBD5E1",
-                }}
+                disabled={loading}
               >
-                {active ? "✓ " : ""}{label}
+                {active ? "✓ " : ""}
+                {label}
               </button>
             );
           })}
 
           <input
             type="text"
+            className="inline-filter-input"
             value={allergyInput}
             onChange={(e) => setAllergyInput(e.target.value)}
             placeholder="Allergie (es. soia, solfiti, frutta a guscio)"
-            style={{
-              flex: "1 1 220px",
-              padding: "6px 12px",
-              borderRadius: "10px",
-              border: "1px solid #CBD5E1",
-              fontSize: "0.85rem",
-            }}
+            aria-label="Allergie personali"
           />
         </div>
 
-        <button
-          type="button"
-          onClick={handleAnalyze}
-          disabled={loading}
-          style={{
-            backgroundColor: loading ? "#64748B" : "#11796F",
-            color: "#FFFFFF",
-            border: "none",
-            borderRadius: "12px",
-            padding: "12px 18px",
-            fontSize: "0.95rem",
-            fontWeight: 700,
-            cursor: loading ? "not-allowed" : "pointer",
-            marginTop: "4px",
-          }}
-        >
-          {loading ? "Analisi RAG in corso con Azure AI..." : "Analizza ingredienti con AI (RAG EFSA/UE)"}
-        </button>
+        <div className="action-row">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleAnalyze}
+            disabled={loading}
+          >
+            {loading ? "Analisi RAG in corso..." : "Analizza ingredienti con AI (RAG EFSA/UE)"}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-tertiary"
+            onClick={handleReset}
+            disabled={loading || (!productName && !ingredientsText && !allergyInput && !result)}
+          >
+            Pulisci campi
+          </button>
+        </div>
       </div>
 
-      {error && (
-        <div
-          style={{
-            marginTop: "16px",
-            padding: "12px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#FEF2F2",
-            border: "1px solid #FECACA",
-            color: "#991B1B",
-            fontSize: "0.9rem",
-          }}
-        >
-          <strong>Nota servizio AI:</strong> {error}
+      {loading && (
+        <div className="alert info section-divider" role="status">
+          <span className="alert-icon" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+          </span>
+          <div>
+            <span className="alert-title">Analisi RAG in corso</span>
+            <p className="alert-body">
+              Recupero fonti normative EFSA/UE da Azure AI Search e generazione valutazione...
+            </p>
+          </div>
         </div>
       )}
 
-      {result && (
-        <div style={{ marginTop: "20px", display: "grid", gap: "16px" }}>
-          <div
-            style={{
-              padding: "14px 16px",
-              borderRadius: "10px",
-              ...getOverallBannerStyle(result.analysis.overallRiskLevel),
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "6px" }}>
+      {!loading && error && (
+        <div className="alert error section-divider" role="alert">
+          <span className="alert-icon" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </span>
+          <div>
+            <span className="alert-title">Nota servizio AI</span>
+            <p className="alert-body">{error}</p>
+          </div>
+        </div>
+      )}
+
+      {!loading && result && (
+        <div className="form-stack section-divider">
+          <div className={getBannerClass(result.analysis.overallRiskLevel)}>
+            <div className="rag-summary-header">
               <strong>Esito analisi: {result.analysis.overallRiskLevel.toUpperCase()}</strong>
-              <span style={{ fontSize: "0.8rem", fontWeight: 600 }}>
-                Fonti EFSA/UE recuperate da Azure AI Search: {result.ragSourcesCount}
+              <span className="source-tag">
+                Fonti EFSA/UE recuperate: {result.ragSourcesCount}
               </span>
             </div>
-            <p style={{ margin: 0, fontSize: "0.92rem", lineHeight: 1.5 }}>{result.analysis.summary}</p>
+            <p className="alert-body">{result.analysis.summary}</p>
           </div>
 
           {(result.analysis.allergensDetected.length > 0 ||
             result.analysis.dietaryCompatibility.warnings.length > 0) && (
-            <div
-              style={{
-                backgroundColor: "#FFFBEB",
-                border: "1px solid #FDE68A",
-                borderRadius: "12px",
-                padding: "14px",
-              }}
-            >
-              <strong style={{ color: "#92400E", display: "block", marginBottom: "6px" }}>
-                Allergeni e avvertenze personalizzate
-              </strong>
-              {result.analysis.allergensDetected.length > 0 && (
-                <p style={{ margin: "0 0 6px 0", fontSize: "0.88rem", color: "#78350F" }}>
-                  <strong>Allergeni rilevati:</strong> {result.analysis.allergensDetected.join(", ")}
-                </p>
-              )}
-              {result.analysis.dietaryCompatibility.warnings.map((w, idx) => (
-                <p key={idx} style={{ margin: "4px 0 0 0", fontSize: "0.88rem", color: "#991B1B" }}>
-                  • {w}
-                </p>
-              ))}
+            <div className="alert warning" role="status">
+              <span className="alert-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+              </span>
+              <div>
+                <span className="alert-title">Allergeni e avvertenze personalizzate</span>
+                {result.analysis.allergensDetected.length > 0 && (
+                  <p className="alert-body">
+                    <strong>Allergeni rilevati:</strong>{" "}
+                    {result.analysis.allergensDetected.join(", ")}
+                  </p>
+                )}
+                {result.analysis.dietaryCompatibility.warnings.map((w, idx) => (
+                  <p key={idx} className="alert-body">
+                    • {w}
+                  </p>
+                ))}
+              </div>
             </div>
           )}
 
-          <div>
-            <h3 style={{ margin: "0 0 10px 0", fontSize: "1.05rem", color: "#0F172A" }}>
+          <div className="detail-section">
+            <h4>
               Additivi alimentari individuati ({result.analysis.additivesAnalysis.length})
-            </h3>
+            </h4>
             {result.analysis.additivesAnalysis.length === 0 ? (
-              <p style={{ margin: 0, fontSize: "0.9rem", color: "#475569" }}>
-                Nessun additivo codificato E-xxx individuato nell'elenco ingredienti.
+              <p className="card-subtitle">
+                Nessun additivo codificato E-xxx individuato nell&apos;elenco ingredienti.
               </p>
             ) : (
-              <div style={{ display: "grid", gap: "10px" }}>
+              <div className="additive-list">
                 {result.analysis.additivesAnalysis.map((item) => (
-                  <div
-                    key={`${item.code}-${item.name}`}
-                    style={{
-                      backgroundColor: "#F8FAFC",
-                      border: "1px solid #E2E8F0",
-                      borderRadius: "12px",
-                      padding: "14px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                  <article key={`${item.code}-${item.name}`} className="additive-item">
+                    <div className="additive-header">
                       <div>
-                        <strong style={{ color: "#0F172A", fontSize: "0.98rem" }}>
+                        <strong className="additive-title">
                           {item.code} — {item.name}
                         </strong>{" "}
-                        <span style={{ color: "#64748B", fontSize: "0.82rem" }}>({item.category})</span>
+                        <span className="additive-category">({item.category})</span>
                       </div>
-                      <span
-                        style={{
-                          ...getRiskBadgeStyle(item.riskBadge),
-                          padding: "3px 10px",
-                          borderRadius: "999px",
-                          fontSize: "0.75rem",
-                          fontWeight: 700,
-                          textTransform: "uppercase",
-                        }}
-                      >
-                        {item.euStatus}
+                      <span className={getRiskBadgeClass(item.riskBadge)}>{item.euStatus}</span>
+                    </div>
+                    <p className="additive-desc">{item.explanation}</p>
+                    <div className="additive-meta">
+                      <span>
+                        <strong>ADI EFSA:</strong> {item.adi}
+                      </span>
+                      <span>
+                        <strong>Fonte:</strong> {item.sourceRef}
                       </span>
                     </div>
-                    <p style={{ margin: "8px 0", fontSize: "0.88rem", color: "#334155", lineHeight: 1.45 }}>
-                      {item.explanation}
-                    </p>
-                    <div style={{ fontSize: "0.8rem", color: "#475569", display: "flex", flexWrap: "wrap", gap: "12px" }}>
-                      <span><strong>ADI EFSA:</strong> {item.adi}</span>
-                      <span><strong>Fonte:</strong> {item.sourceRef}</span>
-                    </div>
-                  </div>
+                  </article>
                 ))}
               </div>
             )}

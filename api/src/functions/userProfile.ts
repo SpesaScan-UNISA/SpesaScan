@@ -3,7 +3,7 @@ import {
   getCosmosContainer,
   sanitizeStringArray,
   verifyEntraToken,
-} from "../lib/authAndCosmos";
+} from "../utils/authAndCosmos";
 
 export interface UserDietaryProfile {
   id: string;

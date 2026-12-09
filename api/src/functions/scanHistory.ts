@@ -4,7 +4,7 @@ import {
   getCosmosContainer,
   sanitizeStringArray,
   verifyEntraToken,
-} from "../lib/authAndCosmos";
+} from "../utils/authAndCosmos";
 
 export type CompatibilityStatus = "compatible" | "warning" | "incompatible" | "unknown";
 export type ScanSource = "barcode" | "ocr" | "manual";

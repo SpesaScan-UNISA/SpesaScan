@@ -546,28 +546,28 @@ export default function App() {
             className={`mode-tab${activeMode === 'barcode' ? ' active' : ''}`}
             onClick={() => switchMode('barcode')}
           >
-            1. Codice a barre
+            Codice a barre
           </button>
           <button
             type="button"
             className={`mode-tab${activeMode === 'ocr' ? ' active' : ''}`}
             onClick={() => switchMode('ocr')}
           >
-            2. Foto etichetta OCR
+            Foto etichetta OCR
           </button>
           <button
             type="button"
             className={`mode-tab${activeMode === 'profile' ? ' active' : ''}`}
             onClick={() => switchMode('profile')}
           >
-            3. Profilo alimentare
+            Profilo alimentare
           </button>
           <button
             type="button"
             className={`mode-tab${activeMode === 'history' ? ' active' : ''}`}
             onClick={() => switchMode('history')}
           >
-            4. Storico scansioni{isAuthenticated ? ` (${scanHistory.length})` : ''}
+            Storico scansioni{isAuthenticated ? ` (${scanHistory.length})` : ''}
           </button>
         </nav>
 

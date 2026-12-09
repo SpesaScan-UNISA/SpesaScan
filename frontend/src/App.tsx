@@ -4,7 +4,6 @@ import { useIsAuthenticated, useMsal } from '@azure/msal-react';
 import { LabelOcrScanner } from './components/LabelOcrScanner';
 import { IngredientsAnalyzer } from './components/IngredientsAnalyzer';
 import { UserProfilePanel } from './components/UserProfilePanel';
-import { ScanHistoryPanel } from './components/ScanHistoryPanel';
 import { isEntraConfigured, loginRequest } from './config/msalConfig';
 import { decodeBarcodeFromImage } from './services/barcodeImageService';
 import {
@@ -14,7 +13,6 @@ import {
   getUserProfile,
   saveUserProfile,
   type CompatibilityEvaluation,
-  type ScanHistoryItem,
   type UserDietaryProfile,
 } from './services/userDataService';
 import './App.css';
@@ -40,7 +38,7 @@ interface ProductData {
   [key: string]: unknown;
 }
 
-type ActiveMode = 'barcode' | 'ocr' | 'profile' | 'history';
+type ActiveMode = 'barcode' | 'ocr' | 'profile';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? '';
 const API_SUBSCRIPTION_KEY = (import.meta.env.VITE_APIM_SUBSCRIPTION_KEY as string | undefined)?.trim() ?? '';
@@ -194,10 +192,6 @@ export default function App() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSaveSuccess, setProfileSaveSuccess] = useState(false);
-
-  const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
-  const [loadingHistory, setLoadingHistory] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
   const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
 
   const acquireIdToken = useCallback(async (): Promise<string | null> => {
@@ -225,14 +219,11 @@ export default function App() {
   const loadUserCloudData = useCallback(async () => {
     if (!isAuthenticated) {
       setUserProfile(null);
-      setScanHistory([]);
       return;
     }
 
     setLoadingProfile(true);
-    setLoadingHistory(true);
     setProfileError(null);
-    setHistoryError(null);
 
     try {
       const idToken = await acquireIdToken();
@@ -254,21 +245,13 @@ export default function App() {
       }
 
       if (historyResult.status === 'fulfilled') {
-        setScanHistory(historyResult.value);
       } else {
-        setHistoryError(
-          historyResult.reason instanceof Error
-            ? historyResult.reason.message
-            : 'Impossibile caricare lo storico.'
-        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Errore autenticazione Entra ID';
       setProfileError(msg);
-      setHistoryError(msg);
     } finally {
       setLoadingProfile(false);
-      setLoadingHistory(false);
     }
   }, [isAuthenticated, acquireIdToken]);
 
@@ -298,7 +281,6 @@ export default function App() {
       postLogoutRedirectUri: window.location.origin,
     });
     setUserProfile(null);
-    setScanHistory([]);
     setCompatibility(null);
     setSavedToHistoryBanner(false);
   };
@@ -401,7 +383,7 @@ export default function App() {
         try {
           const idToken = await acquireIdToken();
           if (idToken) {
-            const createdScan = await createScanHistoryItem(idToken, {
+            await createScanHistoryItem(idToken, {
               source: 'barcode',
               barcode: normalized.barcode || normalized.code || cleanCode,
               productName: normalizedName,
@@ -412,7 +394,6 @@ export default function App() {
               compatibilityStatus: evalResult.status,
               compatibilityReasons: evalResult.reasons,
             });
-            setScanHistory((prev) => [createdScan, ...prev]);
             setSavedToHistoryBanner(true);
           }
         } catch {
@@ -467,12 +448,6 @@ export default function App() {
     }
   };
 
-  const handleRescanFromHistory = (savedBarcode: string) => {
-    setActiveMode('barcode');
-    setBarcode(savedBarcode);
-    setDetectedFromPhoto(null);
-    void searchProduct(savedBarcode);
-  };
 
   const rawProductName = product?.name || product?.product_name || '';
   const rawIngredientsText = product?.ingredientsText || product?.ingredients_text || '';
@@ -562,14 +537,7 @@ export default function App() {
           >
             Profilo alimentare
           </button>
-          <button
-            type="button"
-            className={`mode-tab${activeMode === 'history' ? ' active' : ''}`}
-            onClick={() => switchMode('history')}
-          >
-            Storico scansioni{isAuthenticated ? ` (${scanHistory.length})` : ''}
-          </button>
-        </nav>
+          </nav>
 
         {activeMode === 'barcode' && (
           <>
@@ -892,18 +860,7 @@ export default function App() {
           />
         )}
 
-        {activeMode === 'history' && (
-          <ScanHistoryPanel
-            isAuthenticated={isAuthenticated}
-            items={scanHistory}
-            loading={loadingHistory}
-            error={historyError}
-            onLogin={handleLogin}
-            onRefresh={loadUserCloudData}
-            onRescanBarcode={handleRescanFromHistory}
-          />
-        )}
-      </main>
+        </main>
 
       <footer className="footer">
         &copy; {new Date().getFullYear()} SpesaScan. Tutti i diritti riservati.

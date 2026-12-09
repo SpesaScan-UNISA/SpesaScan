@@ -1,5 +1,6 @@
-﻿import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { LabelOcrScanner } from './components/LabelOcrScanner';
+import { IngredientsAnalyzer } from './components/IngredientsAnalyzer';
 import { decodeBarcodeFromImage } from './services/barcodeImageService';
 import './App.css';
 
@@ -139,12 +140,15 @@ export default function App() {
     }
   };
 
-  const displayName = product?.name || product?.product_name || 'Nome prodotto non disponibile';
+  const rawProductName = product?.name || product?.product_name || '';
+  const rawIngredientsText = product?.ingredientsText || product?.ingredients_text || '';
+
+  const displayName = rawProductName || 'Nome prodotto non disponibile';
   const displayBrand = product?.brand || product?.brands || 'Marca non specificata';
   const displayNutri = (product?.nutriscore || product?.nutriscore_grade || 'N/D').toString().toUpperCase();
   const displayNova = product?.novaGroup ?? product?.nova_group;
   const displayIngredients =
-    product?.ingredientsText || product?.ingredients_text || 'Elenco ingredienti non disponibile per questo prodotto.';
+    rawIngredientsText || 'Elenco ingredienti non disponibile per questo prodotto.';
   const displayImage = product?.imageUrl || product?.image_url;
 
   const allergenList = cleanTagList(product?.allergens, false);
@@ -294,6 +298,11 @@ export default function App() {
         </section>
 
         <LabelOcrScanner />
+
+        <IngredientsAnalyzer
+          initialProductName={rawProductName}
+          initialIngredientsText={rawIngredientsText}
+        />
 
         {error && (
           <div className="alert error" role="alert">

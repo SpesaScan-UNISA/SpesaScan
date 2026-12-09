@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@azure/msal-browser": "^4.30.0",
+    "@azure/msal-react": "^3.0.29",
     "@zxing/library": "^0.21.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

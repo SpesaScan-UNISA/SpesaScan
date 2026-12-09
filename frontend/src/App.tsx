@@ -1,7 +1,22 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { InteractionRequiredAuthError } from '@azure/msal-browser';
+import { useIsAuthenticated, useMsal } from '@azure/msal-react';
 import { LabelOcrScanner } from './components/LabelOcrScanner';
 import { IngredientsAnalyzer } from './components/IngredientsAnalyzer';
+import { UserProfilePanel } from './components/UserProfilePanel';
+import { ScanHistoryPanel } from './components/ScanHistoryPanel';
+import { isEntraConfigured, loginRequest } from './config/msalConfig';
 import { decodeBarcodeFromImage } from './services/barcodeImageService';
+import {
+  createScanHistoryItem,
+  evaluateProductCompatibility,
+  getScanHistory,
+  getUserProfile,
+  saveUserProfile,
+  type CompatibilityEvaluation,
+  type ScanHistoryItem,
+  type UserDietaryProfile,
+} from './services/userDataService';
 import './App.css';
 
 interface ProductData {
@@ -25,7 +40,7 @@ interface ProductData {
   [key: string]: unknown;
 }
 
-type ActiveMode = 'barcode' | 'ocr';
+type ActiveMode = 'barcode' | 'ocr' | 'profile' | 'history';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? '';
 const API_SUBSCRIPTION_KEY = (import.meta.env.VITE_APIM_SUBSCRIPTION_KEY as string | undefined)?.trim() ?? '';
@@ -159,9 +174,14 @@ function cleanAdditiveList(raw: string[] | string | undefined): string[] {
 }
 
 export default function App() {
+  const { instance, accounts } = useMsal();
+  const isAuthenticated = useIsAuthenticated();
+  const activeAccount = instance.getActiveAccount() || accounts[0] || null;
+
   const [activeMode, setActiveMode] = useState<ActiveMode>('barcode');
   const [barcode, setBarcode] = useState('');
   const [product, setProduct] = useState<ProductData | null>(null);
+  const [compatibility, setCompatibility] = useState<CompatibilityEvaluation | null>(null);
   const [showAiAnalyzer, setShowAiAnalyzer] = useState(false);
   const [loading, setLoading] = useState(false);
   const [decodingBarcodePhoto, setDecodingBarcodePhoto] = useState(false);
@@ -169,12 +189,164 @@ export default function App() {
   const [notFoundCode, setNotFoundCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [userProfile, setUserProfile] = useState<UserDietaryProfile | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSaveSuccess, setProfileSaveSuccess] = useState(false);
+
+  const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
+
+  const acquireIdToken = useCallback(async (): Promise<string | null> => {
+    const account = instance.getActiveAccount() || accounts[0];
+    if (!account) return null;
+
+    try {
+      const result = await instance.acquireTokenSilent({
+        ...loginRequest,
+        account,
+      });
+      return result.idToken;
+    } catch (err) {
+      if (err instanceof InteractionRequiredAuthError) {
+        const result = await instance.acquireTokenPopup({
+          ...loginRequest,
+          account,
+        });
+        return result.idToken;
+      }
+      throw err;
+    }
+  }, [instance, accounts]);
+
+  const loadUserCloudData = useCallback(async () => {
+    if (!isAuthenticated) {
+      setUserProfile(null);
+      setScanHistory([]);
+      return;
+    }
+
+    setLoadingProfile(true);
+    setLoadingHistory(true);
+    setProfileError(null);
+    setHistoryError(null);
+
+    try {
+      const idToken = await acquireIdToken();
+      if (!idToken) return;
+
+      const [profileResult, historyResult] = await Promise.allSettled([
+        getUserProfile(idToken),
+        getScanHistory(idToken, 25),
+      ]);
+
+      if (profileResult.status === 'fulfilled') {
+        setUserProfile(profileResult.value);
+      } else {
+        setProfileError(
+          profileResult.reason instanceof Error
+            ? profileResult.reason.message
+            : 'Impossibile caricare il profilo.'
+        );
+      }
+
+      if (historyResult.status === 'fulfilled') {
+        setScanHistory(historyResult.value);
+      } else {
+        setHistoryError(
+          historyResult.reason instanceof Error
+            ? historyResult.reason.message
+            : 'Impossibile caricare lo storico.'
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Errore autenticazione Entra ID';
+      setProfileError(msg);
+      setHistoryError(msg);
+    } finally {
+      setLoadingProfile(false);
+      setLoadingHistory(false);
+    }
+  }, [isAuthenticated, acquireIdToken]);
+
+  useEffect(() => {
+    void loadUserCloudData();
+  }, [loadUserCloudData]);
+
+  const handleLogin = async () => {
+    if (!isEntraConfigured) {
+      setError('Configurazione Entra ID mancante (VITE_ENTRA_CLIENT_ID / VITE_ENTRA_TENANT_ID).');
+      return;
+    }
+
+    try {
+      const response = await instance.loginPopup(loginRequest);
+      if (response.account) {
+        instance.setActiveAccount(response.account);
+      }
+    } catch {
+      await instance.loginRedirect(loginRequest);
+    }
+  };
+
+  const handleLogout = async () => {
+    await instance.logoutPopup({
+      account: activeAccount || undefined,
+      postLogoutRedirectUri: window.location.origin,
+    });
+    setUserProfile(null);
+    setScanHistory([]);
+    setCompatibility(null);
+    setSavedToHistoryBanner(false);
+  };
+
+  const handleSaveProfile = async (
+    updated: Omit<UserDietaryProfile, 'id' | 'userId' | 'email' | 'displayName' | 'updatedAt'>
+  ) => {
+    setSavingProfile(true);
+    setProfileError(null);
+    setProfileSaveSuccess(false);
+
+    try {
+      const idToken = await acquireIdToken();
+      if (!idToken) {
+        throw new Error('Sessione utente non valida. Effettua nuovamente il login.');
+      }
+
+      const saved = await saveUserProfile(idToken, updated);
+      setUserProfile(saved);
+      setProfileSaveSuccess(true);
+
+      if (product) {
+        const evalResult = evaluateProductCompatibility(
+          {
+            ingredientsText: product.ingredientsText || product.ingredients_text || '',
+            allergens: translateAllergensToItalian(product.allergens),
+            additives: cleanAdditiveList(product.additives),
+          },
+          saved
+        );
+        setCompatibility(evalResult);
+      }
+    } catch (err) {
+      setProfileError(
+        err instanceof Error ? err.message : 'Errore durante il salvataggio del profilo.'
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
   const switchMode = (nextMode: ActiveMode) => {
     setActiveMode(nextMode);
     setError(null);
     setNotFoundCode(null);
     setDetectedFromPhoto(null);
     setShowAiAnalyzer(false);
+    setProfileSaveSuccess(false);
   };
 
   const searchProduct = async (codeToSearch: string) => {
@@ -185,6 +357,8 @@ export default function App() {
     setError(null);
     setNotFoundCode(null);
     setProduct(null);
+    setCompatibility(null);
+    setSavedToHistoryBanner(false);
     setShowAiAnalyzer(false);
 
     try {
@@ -206,6 +380,45 @@ export default function App() {
       const data = await response.json();
       const normalized: ProductData = data.product ? { ...data.product, code: data.code ?? cleanCode } : data;
       setProduct(normalized);
+
+      const normalizedName = normalized.name || normalized.product_name || `Prodotto ${cleanCode}`;
+      const normalizedBrand = normalized.brand || normalized.brands;
+      const normalizedIngredients = normalized.ingredientsText || normalized.ingredients_text || '';
+      const normalizedAllergens = translateAllergensToItalian(normalized.allergens);
+      const normalizedAdditives = cleanAdditiveList(normalized.additives);
+
+      const evalResult = evaluateProductCompatibility(
+        {
+          ingredientsText: normalizedIngredients,
+          allergens: normalizedAllergens,
+          additives: normalizedAdditives,
+        },
+        userProfile
+      );
+      setCompatibility(evalResult);
+
+      if (isAuthenticated) {
+        try {
+          const idToken = await acquireIdToken();
+          if (idToken) {
+            const createdScan = await createScanHistoryItem(idToken, {
+              source: 'barcode',
+              barcode: normalized.barcode || normalized.code || cleanCode,
+              productName: normalizedName,
+              brand: normalizedBrand,
+              ingredientsText: normalizedIngredients,
+              allergensDetected: normalizedAllergens,
+              additivesDetected: normalizedAdditives,
+              compatibilityStatus: evalResult.status,
+              compatibilityReasons: evalResult.reasons,
+            });
+            setScanHistory((prev) => [createdScan, ...prev]);
+            setSavedToHistoryBanner(true);
+          }
+        } catch {
+          // Non bloccare la visualizzazione del prodotto se il salvataggio storico fallisce
+        }
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Errore di rete sconosciuto';
       setError(`Impossibile contattare il backend: ${message}`);
@@ -234,6 +447,8 @@ export default function App() {
     setError(null);
     setNotFoundCode(null);
     setProduct(null);
+    setCompatibility(null);
+    setSavedToHistoryBanner(false);
     setDetectedFromPhoto(null);
     setShowAiAnalyzer(false);
 
@@ -250,6 +465,13 @@ export default function App() {
       setDecodingBarcodePhoto(false);
       e.target.value = '';
     }
+  };
+
+  const handleRescanFromHistory = (savedBarcode: string) => {
+    setActiveMode('barcode');
+    setBarcode(savedBarcode);
+    setDetectedFromPhoto(null);
+    void searchProduct(savedBarcode);
   };
 
   const rawProductName = product?.name || product?.product_name || '';
@@ -289,6 +511,23 @@ export default function App() {
               <p className="brand-tagline">Analisi intelligente di etichette, ingredienti e allergeni</p>
             </div>
           </div>
+
+          <div className="auth-bar">
+            {isAuthenticated && activeAccount ? (
+              <>
+                <span className="user-pill" title={activeAccount.username}>
+                  {activeAccount.name || activeAccount.username}
+                </span>
+                <button type="button" className="btn btn-secondary" onClick={handleLogout}>
+                  Esci
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-primary" onClick={handleLogin}>
+                Accedi con Microsoft
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -297,11 +536,11 @@ export default function App() {
           <h2>Controlla cosa metti nel carrello</h2>
           <p>
             Inserisci il codice a barre di un prodotto alimentare oppure scatta una foto per
-            verificare ingredienti, allergeni, additivi e profilo nutrizionale.
+            verificare ingredienti, allergeni, additivi e compatibilità con il tuo profilo.
           </p>
         </section>
 
-        <nav className="mode-tabs" aria-label="Modalità di acquisizione prodotto">
+        <nav className="mode-tabs" aria-label="Funzionalità SpesaScan">
           <button
             type="button"
             className={`mode-tab${activeMode === 'barcode' ? ' active' : ''}`}
@@ -315,6 +554,20 @@ export default function App() {
             onClick={() => switchMode('ocr')}
           >
             2. Foto etichetta OCR
+          </button>
+          <button
+            type="button"
+            className={`mode-tab${activeMode === 'profile' ? ' active' : ''}`}
+            onClick={() => switchMode('profile')}
+          >
+            3. Profilo alimentare
+          </button>
+          <button
+            type="button"
+            className={`mode-tab${activeMode === 'history' ? ' active' : ''}`}
+            onClick={() => switchMode('history')}
+          >
+            4. Storico scansioni{isAuthenticated ? ` (${scanHistory.length})` : ''}
           </button>
         </nav>
 
@@ -473,6 +726,35 @@ export default function App() {
               </div>
             )}
 
+            {!isBusy && product && compatibility && compatibility.status !== 'unknown' && (
+              <div
+                className={`alert ${
+                  compatibility.status === 'compatible'
+                    ? 'success'
+                    : compatibility.status === 'warning'
+                    ? 'warning'
+                    : 'error'
+                }`}
+                role="status"
+              >
+                <span className="alert-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  </svg>
+                </span>
+                <div>
+                  <span className="alert-title">
+                    {compatibility.status === 'compatible'
+                      ? 'Prodotto compatibile con il tuo profilo alimentare'
+                      : compatibility.status === 'warning'
+                      ? 'Attenzione: verifica gli ingredienti per il tuo profilo'
+                      : 'Allerta: prodotto NON compatibile con il tuo profilo'}
+                  </span>
+                  <p className="alert-body">{compatibility.reasons.join(' • ')}</p>
+                </div>
+              </div>
+            )}
+
             {!isBusy && product && (
               <section className="card">
                 <div className="product-layout">
@@ -487,6 +769,9 @@ export default function App() {
                       <div className="meta-top">
                         <span className="barcode-tag">EAN: {product.barcode || product.code || barcode}</span>
                         <span className="source-tag">Open Food Facts</span>
+                        {savedToHistoryBanner && (
+                          <span className="tag-badge success">Salvato nello storico</span>
+                        )}
                       </div>
                       <h3>{displayName}</h3>
                       <p className="brand-name">{displayBrand}</p>
@@ -591,6 +876,33 @@ export default function App() {
         )}
 
         {activeMode === 'ocr' && <LabelOcrScanner />}
+
+        {activeMode === 'profile' && (
+          <UserProfilePanel
+            isAuthenticated={isAuthenticated}
+            userDisplayName={activeAccount?.name}
+            userEmail={activeAccount?.username}
+            profile={userProfile}
+            loading={loadingProfile}
+            saving={savingProfile}
+            error={profileError}
+            saveSuccess={profileSaveSuccess}
+            onLogin={handleLogin}
+            onSaveProfile={handleSaveProfile}
+          />
+        )}
+
+        {activeMode === 'history' && (
+          <ScanHistoryPanel
+            isAuthenticated={isAuthenticated}
+            items={scanHistory}
+            loading={loadingHistory}
+            error={historyError}
+            onLogin={handleLogin}
+            onRefresh={loadUserCloudData}
+            onRescanBarcode={handleRescanFromHistory}
+          />
+        )}
       </main>
 
       <footer className="footer">

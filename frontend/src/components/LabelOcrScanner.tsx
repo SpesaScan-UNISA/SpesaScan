@@ -1,11 +1,21 @@
-﻿import { useState, type ChangeEvent } from "react";
+import { useState, type ChangeEvent } from "react";
 import { analyzeLabelImage, type OcrJobResult } from "../services/ocrService";
 
-export function LabelOcrScanner() {
+export interface OcrExtractedPayload {
+  productName?: string;
+  ingredientsText: string;
+}
+
+interface LabelOcrScannerProps {
+  onOcrComplete?: (payload: OcrExtractedPayload) => void;
+}
+
+export function LabelOcrScanner({ onOcrComplete }: LabelOcrScannerProps) {
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<OcrJobResult | null>(null);
+  const [sentToAnalyzer, setSentToAnalyzer] = useState(false);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -14,10 +24,25 @@ export function LabelOcrScanner() {
     setLoading(true);
     setError(null);
     setResult(null);
+    setSentToAnalyzer(false);
 
     try {
       const ocrResult = await analyzeLabelImage(file, setStatusMessage);
       setResult(ocrResult);
+
+      const resolvedIngredients = (
+        ocrResult.extracted?.ingredientsText ||
+        ocrResult.rawText ||
+        ""
+      ).trim();
+
+      if (resolvedIngredients && onOcrComplete) {
+        onOcrComplete({
+          productName: ocrResult.extracted?.productName || undefined,
+          ingredientsText: resolvedIngredients,
+        });
+        setSentToAnalyzer(true);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Errore imprevisto durante l'OCR.");
     } finally {
@@ -110,7 +135,7 @@ export function LabelOcrScanner() {
 
       {result && (
         <div style={{ marginTop: "1.25rem", borderTop: "1px solid #DCE4E8", paddingTop: "1rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
             <span
               style={{
                 display: "inline-block",
@@ -124,6 +149,23 @@ export function LabelOcrScanner() {
             >
               Scansione OCR completata
             </span>
+
+            {sentToAnalyzer && (
+              <span
+                style={{
+                  display: "inline-block",
+                  padding: "0.2rem 0.65rem",
+                  borderRadius: "999px",
+                  backgroundColor: "#DDF3EF",
+                  color: "#0D625B",
+                  border: "1px solid #11796F",
+                  fontSize: "0.8rem",
+                  fontWeight: 600,
+                }}
+              >
+                Ingredienti trasferiti all&apos;analisi AI sottostante
+              </span>
+            )}
           </div>
 
           {extracted?.productName && (

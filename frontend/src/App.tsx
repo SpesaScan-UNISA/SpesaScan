@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { LabelOcrScanner } from './components/LabelOcrScanner';
+import { LabelOcrScanner, type OcrExtractedPayload } from './components/LabelOcrScanner';
 import { IngredientsAnalyzer } from './components/IngredientsAnalyzer';
 import { decodeBarcodeFromImage } from './services/barcodeImageService';
 import './App.css';
@@ -62,6 +62,7 @@ function cleanTagList(raw: string[] | string | undefined, uppercase = false): st
 export default function App() {
   const [barcode, setBarcode] = useState('');
   const [product, setProduct] = useState<ProductData | null>(null);
+  const [ocrExtracted, setOcrExtracted] = useState<OcrExtractedPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [decodingBarcodePhoto, setDecodingBarcodePhoto] = useState(false);
   const [detectedFromPhoto, setDetectedFromPhoto] = useState<string | null>(null);
@@ -76,6 +77,7 @@ export default function App() {
     setError(null);
     setNotFoundCode(null);
     setProduct(null);
+    setOcrExtracted(null);
 
     try {
       const response = await fetch(`${API_BASE_URL}/products/${encodeURIComponent(cleanCode)}`, {
@@ -142,6 +144,9 @@ export default function App() {
 
   const rawProductName = product?.name || product?.product_name || '';
   const rawIngredientsText = product?.ingredientsText || product?.ingredients_text || '';
+
+  const analyzerProductName = ocrExtracted?.productName || rawProductName;
+  const analyzerIngredientsText = ocrExtracted?.ingredientsText || rawIngredientsText;
 
   const displayName = rawProductName || 'Nome prodotto non disponibile';
   const displayBrand = product?.brand || product?.brands || 'Marca non specificata';
@@ -297,11 +302,11 @@ export default function App() {
           </div>
         </section>
 
-        <LabelOcrScanner />
+        <LabelOcrScanner onOcrComplete={setOcrExtracted} />
 
         <IngredientsAnalyzer
-          initialProductName={rawProductName}
-          initialIngredientsText={rawIngredientsText}
+          initialProductName={analyzerProductName}
+          initialIngredientsText={analyzerIngredientsText}
         />
 
         {error && (

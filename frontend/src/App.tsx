@@ -47,12 +47,6 @@ type ActiveMode = 'barcode' | 'ocr' | 'profile' | 'compare';
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? '';
 const API_SUBSCRIPTION_KEY = (import.meta.env.VITE_APIM_SUBSCRIPTION_KEY as string | undefined)?.trim() ?? '';
 
-const SAMPLE_BARCODES = [
-  { label: 'Nutella', code: '3017620422003' },
-  { label: 'Spaghetti Barilla', code: '8076809513753' },
-  { label: 'Coca-Cola', code: '5449000000996' },
-];
-
 function getNutriscoreTone(grade: string): 'success' | 'warning' | 'danger' | 'info' {
   const normalized = grade.toUpperCase();
   if (normalized === 'A' || normalized === 'B') return 'success';
@@ -78,7 +72,6 @@ export default function App() {
   const [barcode, setBarcode] = useState('');
   const [product, setProduct] = useState<ProductData | null>(null);
   const [compatibility, setCompatibility] = useState<CompatibilityEvaluation | null>(null);
-  const [showAiAnalyzer, setShowAiAnalyzer] = useState(false);
   const [loading, setLoading] = useState(false);
   const [decodingBarcodePhoto, setDecodingBarcodePhoto] = useState(false);
   const [detectedFromPhoto, setDetectedFromPhoto] = useState<string | null>(null);
@@ -234,7 +227,6 @@ export default function App() {
     setError(null);
     setNotFoundCode(null);
     setDetectedFromPhoto(null);
-    setShowAiAnalyzer(false);
     setProfileSaveSuccess(false);
     setTranslationError(null);
   };
@@ -249,7 +241,6 @@ export default function App() {
     setProduct(null);
     setCompatibility(null);
     setSavedToHistoryBanner(false);
-    setShowAiAnalyzer(false);
     setTranslatedIngredientsText(null);
     setDetectedIngredientsLang(null);
     setTranslationError(null);
@@ -356,13 +347,6 @@ export default function App() {
     setDetectedFromPhoto(null);
     void searchProduct(barcode);
   };
-
-  const handleSampleClick = (sampleCode: string) => {
-    setBarcode(sampleCode);
-    setDetectedFromPhoto(null);
-    void searchProduct(sampleCode);
-  };
-
   const handleBarcodePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -374,7 +358,6 @@ export default function App() {
     setCompatibility(null);
     setSavedToHistoryBanner(false);
     setDetectedFromPhoto(null);
-    setShowAiAnalyzer(false);
     setTranslatedIngredientsText(null);
     setDetectedIngredientsLang(null);
     setTranslationError(null);
@@ -546,21 +529,6 @@ export default function App() {
                 <span className="action-hint">
                   Formati accettati: <strong>JPG / JPEG, PNG</strong>
                 </span>
-              </div>
-
-              <div className="chip-row section-divider">
-                <span className="action-hint">Prodotti di esempio:</span>
-                {SAMPLE_BARCODES.map((item) => (
-                  <button
-                    key={item.code}
-                    type="button"
-                    className="chip"
-                    onClick={() => handleSampleClick(item.code)}
-                    disabled={isBusy}
-                  >
-                    {item.label}
-                  </button>
-                ))}
               </div>
             </section>
 
@@ -797,18 +765,6 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="action-row section-divider">
-                  <button
-                    type="button"
-                    className={showAiAnalyzer ? 'btn btn-tertiary' : 'btn btn-primary'}
-                    onClick={() => setShowAiAnalyzer((prev) => !prev)}
-                  >
-                    {showAiAnalyzer
-                      ? 'Chiudi analisi ingredienti AI'
-                      : 'Analizza ingredienti con AI (RAG EFSA/UE)'}
-                  </button>
-                </div>
-
                 <details className="raw-json">
                   <summary>Ispeziona risposta JSON dal Gateway (debug / demo)</summary>
                   <pre>{JSON.stringify(product, null, 2)}</pre>
@@ -816,10 +772,11 @@ export default function App() {
               </section>
             )}
 
-            {!isBusy && product && showAiAnalyzer && (
+            {!isBusy && product && (
               <IngredientsAnalyzer
                 initialProductName={rawProductName}
                 initialIngredientsText={effectiveIngredientsText}
+                autoAnalyze={true}
               />
             )}
           </>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   analyzeIngredientsWithRag,
   type AnalyzeIngredientsResponse,
@@ -9,6 +9,7 @@ import {
 interface IngredientsAnalyzerProps {
   initialProductName?: string;
   initialIngredientsText?: string;
+  autoAnalyze?: boolean;
 }
 
 const DEMO_SAMPLE_TEXT =
@@ -29,6 +30,7 @@ function getBannerClass(level: "basso" | "moderato" | "attenzione"): string {
 export function IngredientsAnalyzer({
   initialProductName = "",
   initialIngredientsText = "",
+  autoAnalyze = false,
 }: IngredientsAnalyzerProps) {
   const [productName, setProductName] = useState(initialProductName);
   const [ingredientsText, setIngredientsText] = useState(initialIngredientsText);
@@ -43,17 +45,78 @@ export function IngredientsAnalyzer({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnalyzeIngredientsResponse | null>(null);
 
+  const lastAutoRunKeyRef = useRef<string>("");
+
   useEffect(() => {
-    if (initialProductName) setProductName(initialProductName);
+    setProductName(initialProductName);
   }, [initialProductName]);
 
   useEffect(() => {
-    if (initialIngredientsText) {
-      setIngredientsText(initialIngredientsText);
+    setIngredientsText(initialIngredientsText);
+    if (!autoAnalyze) {
       setResult(null);
       setError(null);
     }
-  }, [initialIngredientsText]);
+  }, [initialIngredientsText, autoAnalyze]);
+
+  useEffect(() => {
+    if (!autoAnalyze) return;
+
+    const cleaned = initialIngredientsText.trim();
+    if (!cleaned) {
+      setLoading(false);
+      setError(null);
+      setResult(null);
+      return;
+    }
+
+    const normalizedName = initialProductName.trim() || "Prodotto alimentare";
+    const runKey = `${normalizedName}::${cleaned}`;
+    if (lastAutoRunKeyRef.current === runKey) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      lastAutoRunKeyRef.current = runKey;
+      setLoading(true);
+      setError(null);
+      setResult(null);
+
+      analyzeIngredientsWithRag({
+        productName: normalizedName,
+        ingredientsText: cleaned,
+        userPreferences: {
+          vegan: false,
+          vegetarian: false,
+          glutenFree: false,
+          allergies: [],
+        },
+      })
+        .then((data) => {
+          if (!cancelled) {
+            setResult(data);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            const msg =
+              err instanceof Error
+                ? err.message
+                : "Servizio AI temporaneamente non raggiungibile.";
+            setError(msg);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [autoAnalyze, initialProductName, initialIngredientsText]);
 
   const togglePreference = (key: "vegan" | "vegetarian" | "glutenFree") => {
     setPreferences((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -111,6 +174,8 @@ export function IngredientsAnalyzer({
     }
   };
 
+  const missingAutoIngredients = autoAnalyze && !initialIngredientsText.trim();
+
   return (
     <section className="card">
       <div className="card-header">
@@ -124,100 +189,143 @@ export function IngredientsAnalyzer({
             </p>
           </div>
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleLoadDemo}
-            disabled={loading}
-          >
-            Carica etichetta demo
-          </button>
-        </div>
-      </div>
-
-      <div className="form-stack">
-        <div>
-          <label htmlFor="rag-product-name" className="field-label">
-            Nome prodotto (opzionale)
-          </label>
-          <input
-            id="rag-product-name"
-            type="text"
-            className="text-input"
-            value={productName}
-            onChange={(e) => setProductName(e.target.value)}
-            placeholder="Es. Biscotti integrali o testo estratto da OCR"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="rag-ingredients-text" className="field-label">
-            Lista ingredienti
-          </label>
-          <textarea
-            id="rag-ingredients-text"
-            rows={4}
-            className="textarea-input"
-            value={ingredientsText}
-            onChange={(e) => setIngredientsText(e.target.value)}
-            placeholder="Incolla gli ingredienti o usa il testo rilevato da codice a barre / foto OCR..."
-          />
-        </div>
-
-        <div className="chip-row">
-          <span className="field-label">Preferenze:</span>
-          {(
-            [
-              ["vegan", "Vegano"],
-              ["vegetarian", "Vegetariano"],
-              ["glutenFree", "Senza glutine"],
-            ] as const
-          ).map(([key, label]) => {
-            const active = preferences[key];
-            return (
+          {!autoAnalyze ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleLoadDemo}
+              disabled={loading}
+            >
+              Carica etichetta demo
+            </button>
+          ) : (
+            !missingAutoIngredients && (
               <button
-                key={key}
                 type="button"
-                className={`chip${active ? " active" : ""}`}
-                onClick={() => togglePreference(key)}
+                className="btn btn-secondary"
+                onClick={handleAnalyze}
                 disabled={loading}
               >
-                {active ? "✓ " : ""}
-                {label}
+                {loading ? "Analisi in corso..." : "Riesegui analisi RAG"}
               </button>
-            );
-          })}
-
-          <input
-            type="text"
-            className="inline-filter-input"
-            value={allergyInput}
-            onChange={(e) => setAllergyInput(e.target.value)}
-            placeholder="Allergie (es. soia, solfiti, frutta a guscio)"
-            aria-label="Allergie personali"
-          />
-        </div>
-
-        <div className="action-row">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleAnalyze}
-            disabled={loading}
-          >
-            {loading ? "Analisi RAG in corso..." : "Analizza ingredienti con AI (RAG EFSA/UE)"}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-tertiary"
-            onClick={handleReset}
-            disabled={loading || (!productName && !ingredientsText && !allergyInput && !result)}
-          >
-            Pulisci campi
-          </button>
+            )
+          )}
         </div>
       </div>
+
+      {!autoAnalyze && (
+        <div className="form-stack">
+          <div>
+            <label htmlFor="rag-product-name" className="field-label">
+              Nome prodotto (opzionale)
+            </label>
+            <input
+              id="rag-product-name"
+              type="text"
+              className="text-input"
+              value={productName}
+              onChange={(e) => setProductName(e.target.value)}
+              placeholder="Es. Biscotti integrali o testo estratto da OCR"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="rag-ingredients-text" className="field-label">
+              Lista ingredienti
+            </label>
+            <textarea
+              id="rag-ingredients-text"
+              rows={4}
+              className="textarea-input"
+              value={ingredientsText}
+              onChange={(e) => setIngredientsText(e.target.value)}
+              placeholder="Incolla gli ingredienti o usa il testo rilevato da codice a barre / foto OCR..."
+            />
+          </div>
+
+          <div className="chip-row">
+            <span className="field-label">Preferenze:</span>
+            {(
+              [
+                ["vegan", "Vegano"],
+                ["vegetarian", "Vegetariano"],
+                ["glutenFree", "Senza glutine"],
+              ] as const
+            ).map(([key, label]) => {
+              const active = preferences[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={`chip${active ? " active" : ""}`}
+                  onClick={() => togglePreference(key)}
+                  disabled={loading}
+                >
+                  {active ? "✓ " : ""}
+                  {label}
+                </button>
+              );
+            })}
+
+            <input
+              type="text"
+              className="inline-filter-input"
+              value={allergyInput}
+              onChange={(e) => setAllergyInput(e.target.value)}
+              placeholder="Allergie (es. soia, solfiti, frutta a guscio)"
+              aria-label="Allergie personali"
+            />
+          </div>
+
+          <div className="action-row">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleAnalyze}
+              disabled={loading}
+            >
+              {loading ? "Analisi RAG in corso..." : "Analizza ingredienti con AI (RAG EFSA/UE)"}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-tertiary"
+              onClick={handleReset}
+              disabled={loading || (!productName && !ingredientsText && !allergyInput && !result)}
+            >
+              Pulisci campi
+            </button>
+          </div>
+        </div>
+      )}
+
+      {missingAutoIngredients && (
+        <div className="alert warning section-divider" role="status">
+          <span className="alert-icon" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+          </span>
+          <div>
+            <span className="alert-title">Ingredienti non disponibili nel catalogo</span>
+            <p className="alert-body">
+              Questo prodotto non riporta la lista ingredienti su Open Food Facts: usa la scheda{" "}
+              <strong>Foto etichetta OCR</strong> per analizzare una foto della confezione.
+            </p>
+          </div>
+        </div>
+      )}
 
       {loading && (
         <div className="alert info section-divider" role="status">
@@ -311,7 +419,7 @@ export function IngredientsAnalyzer({
                 )}
                 {result.analysis.dietaryCompatibility.warnings.map((w, idx) => (
                   <p key={idx} className="alert-body">
-                    • {w}
+                    - {w}
                   </p>
                 ))}
               </div>

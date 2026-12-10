@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { decodeBarcodeFromImage } from '../services/barcodeImageService';
+import { analyzeLabelImage } from '../services/ocrService';
 import {
   createScanHistoryItem,
   evaluateProductCompatibility,
@@ -12,6 +14,20 @@ interface ProductComparisonPanelProps {
   scanHistory: ScanHistoryItem[];
   userProfile: UserDietaryProfile | null;
   loadingHistory: boolean;
+  onLogin: () => Promise<void>;
+  onRefreshHistory: () => Promise<void>;
+  acquireIdToken: () => Promise<string | null>;
+}
+
+interface ProductSlotSelectorProps {
+  slotLabel: string;
+  selectedProduct: ScanHistoryItem | null;
+  availableProducts: ScanHistoryItem[];
+  isAuthenticated: boolean;
+  loadingHistory: boolean;
+  userProfile: UserDietaryProfile | null;
+  onSelectProduct: (item: ScanHistoryItem) => void;
+  onNewProductLoaded: (item: ScanHistoryItem) => void;
   onLogin: () => Promise<void>;
   onRefreshHistory: () => Promise<void>;
   acquireIdToken: () => Promise<string | null>;
@@ -45,6 +61,456 @@ function formatSourceLabel(source: ScanHistoryItem['source']): string {
   return 'Inserimento manuale';
 }
 
+function ProductSlotSelector({
+  slotLabel,
+  selectedProduct,
+  availableProducts,
+  isAuthenticated,
+  loadingHistory,
+  userProfile,
+  onSelectProduct,
+  onNewProductLoaded,
+  onLogin,
+  onRefreshHistory,
+  acquireIdToken,
+}: ProductSlotSelectorProps) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const [activePopover, setActivePopover] = useState<'none' | 'input' | 'dropdown'>('none');
+  const [barcodeValue, setBarcodeValue] = useState('');
+  const [busyMessage, setBusyMessage] = useState<string | null>(null);
+  const [slotError, setSlotError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
+        setActivePopover('none');
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const persistIfAuthenticated = async (
+    draft: Omit<ScanHistoryItem, 'id' | 'userId' | 'scannedAt'>
+  ): Promise<ScanHistoryItem> => {
+    const fallbackItem: ScanHistoryItem = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      userId: 'guest',
+      scannedAt: new Date().toISOString(),
+      ...draft,
+    };
+
+    if (!isAuthenticated) {
+      return fallbackItem;
+    }
+
+    try {
+      const idToken = await acquireIdToken();
+      if (idToken) {
+        const saved = await createScanHistoryItem(idToken, draft);
+        void onRefreshHistory();
+        return saved;
+      }
+    } catch {
+      // Mantiene l'elemento disponibile in locale se il salvataggio cloud non riesce
+    }
+
+    return fallbackItem;
+  };
+
+  const fetchProductByCode = async (rawCode: string) => {
+    const cleanCode = rawCode.trim();
+    if (!cleanCode) return;
+
+    setBusyMessage('Ricerca prodotto tramite codice a barre...');
+    setSlotError(null);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/products/${encodeURIComponent(cleanCode)}`, {
+        headers: {
+          'Ocp-Apim-Subscription-Key': API_SUBSCRIPTION_KEY,
+        },
+      });
+
+      if (response.status === 404) {
+        throw new Error(
+          `Codice ${cleanCode} non trovato su Open Food Facts. Prova con la foto dell'etichetta OCR.`
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(`Errore HTTP ${response.status} dal gateway API Management.`);
+      }
+
+      const raw = await response.json();
+      const prod = raw.product ? { ...raw.product, code: raw.code ?? cleanCode } : raw;
+
+      const productName: string = prod.name || prod.product_name || `Prodotto ${cleanCode}`;
+      const brand: string | undefined = prod.brand || prod.brands || undefined;
+      const ingredientsText: string = prod.ingredientsText || prod.ingredients_text || '';
+      const rawAllergens: string[] = Array.isArray(prod.allergens)
+        ? prod.allergens
+        : typeof prod.allergens === 'string'
+        ? prod.allergens.split(',')
+        : [];
+      const rawAdditives: string[] = Array.isArray(prod.additives)
+        ? prod.additives
+        : typeof prod.additives === 'string'
+        ? prod.additives.split(',')
+        : [];
+
+      const allergensDetected = Array.from(
+        new Set(
+          rawAllergens
+            .map((a) => a.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim())
+            .filter((a) => Boolean(a) && a.toLowerCase() !== 'none')
+        )
+      );
+
+      const additivesDetected = Array.from(
+        new Set(
+          rawAdditives
+            .map((a) => a.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+
+      const evalResult = evaluateProductCompatibility(
+        {
+          ingredientsText,
+          allergens: allergensDetected,
+          additives: additivesDetected,
+        },
+        userProfile
+      );
+
+      const item = await persistIfAuthenticated({
+        source: 'barcode',
+        barcode: prod.barcode || prod.code || cleanCode,
+        productName,
+        brand,
+        ingredientsText,
+        allergensDetected,
+        additivesDetected,
+        compatibilityStatus: evalResult.status,
+        compatibilityReasons: evalResult.reasons,
+      });
+
+      onNewProductLoaded(item);
+      setBarcodeValue('');
+      setActivePopover('none');
+    } catch (err) {
+      setSlotError(err instanceof Error ? err.message : 'Impossibile recuperare il prodotto.');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  const handleBarcodeFormSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void fetchProductByCode(barcodeValue);
+  };
+
+  const handleBarcodePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setBusyMessage('Lettura codice a barre dalla foto...');
+    setSlotError(null);
+
+    try {
+      const decodedCode = await decodeBarcodeFromImage(file);
+      setBarcodeValue(decodedCode);
+      await fetchProductByCode(decodedCode);
+    } catch (err) {
+      setSlotError(
+        err instanceof Error ? err.message : 'Impossibile leggere il codice a barre dalla foto.'
+      );
+      setBusyMessage(null);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleLabelOcrPhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setBusyMessage('Analisi OCR e traduzione etichetta in corso...');
+    setSlotError(null);
+
+    try {
+      const ocrResult = await analyzeLabelImage(file, setBusyMessage);
+      const extracted = ocrResult.extracted;
+      const ingredientsText = (extracted?.ingredientsText || ocrResult.rawText || '').trim();
+      const allergensDetected = extracted?.allergens || [];
+      const productName =
+        extracted?.productName?.trim() ||
+        `Etichetta OCR (${new Date().toLocaleDateString('it-IT')})`;
+
+      const evalResult = evaluateProductCompatibility(
+        {
+          ingredientsText,
+          allergens: allergensDetected,
+          additives: [],
+        },
+        userProfile
+      );
+
+      const item = await persistIfAuthenticated({
+        source: 'ocr',
+        productName,
+        ingredientsText,
+        allergensDetected,
+        additivesDetected: [],
+        compatibilityStatus: evalResult.status,
+        compatibilityReasons: evalResult.reasons,
+      });
+
+      onNewProductLoaded(item);
+      setActivePopover('none');
+    } catch (err) {
+      setSlotError(
+        err instanceof Error ? err.message : "Errore durante l'analisi OCR dell'etichetta."
+      );
+    } finally {
+      setBusyMessage(null);
+      e.target.value = '';
+    }
+  };
+
+  const isBusy = Boolean(busyMessage);
+
+  return (
+    <div className="compare-selector-box" ref={wrapperRef}>
+      <span className="field-label">{slotLabel}</span>
+
+      <div className={`compare-combo${activePopover !== 'none' ? ' is-open' : ''}`}>
+        <button
+          type="button"
+          className="compare-combo-left"
+          onClick={() => {
+            setSlotError(null);
+            setActivePopover((prev) => (prev === 'input' ? 'none' : 'input'));
+          }}
+          title="Clicca per inserire codice a barre o foto"
+        >
+          {selectedProduct ? (
+            <span className="compare-combo-value">
+              {selectedProduct.productName}
+              {selectedProduct.brand ? ` (${selectedProduct.brand})` : ''}
+            </span>
+          ) : (
+            <span className="compare-combo-placeholder">
+              Inserisci codice a barre o carica foto...
+            </span>
+          )}
+          <span className="compare-combo-hint">EAN / Foto</span>
+        </button>
+
+        <button
+          type="button"
+          className="compare-combo-arrow"
+          aria-label={`Apri elenco prodotti salvati per ${slotLabel}`}
+          aria-expanded={activePopover === 'dropdown'}
+          onClick={() => {
+            setSlotError(null);
+            setActivePopover((prev) => (prev === 'dropdown' ? 'none' : 'dropdown'));
+          }}
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+      </div>
+
+      {activePopover === 'input' && (
+        <div className="compare-popover" role="region" aria-label={`Acquisizione ${slotLabel}`}>
+          <div className="compare-popover-header">
+            <span className="compare-popover-title">
+              Acquisisci {slotLabel} (codice EAN o foto)
+            </span>
+            <button
+              type="button"
+              className="compare-popover-close"
+              onClick={() => setActivePopover('none')}
+              disabled={isBusy}
+            >
+              Chiudi
+            </button>
+          </div>
+
+          <form onSubmit={handleBarcodeFormSubmit} className="compare-inline-form">
+            <input
+              type="text"
+              inputMode="numeric"
+              className="text-input"
+              placeholder="Inserisci codice a barre (es. 3017620422003)"
+              value={barcodeValue}
+              onChange={(e) => setBarcodeValue(e.target.value)}
+              disabled={isBusy}
+              autoFocus
+            />
+            <button type="submit" className="btn btn-primary" disabled={isBusy || !barcodeValue.trim()}>
+              Cerca
+            </button>
+          </form>
+
+          <div className="compare-photo-actions">
+            <label className="btn btn-secondary" aria-disabled={isBusy}>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                <line x1="8" y1="9" x2="8" y2="15" />
+                <line x1="12" y1="9" x2="12" y2="15" />
+                <line x1="16" y1="9" x2="16" y2="15" />
+              </svg>
+              Foto codice a barre
+              <input
+                type="file"
+                accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                capture="environment"
+                onChange={handleBarcodePhotoUpload}
+                disabled={isBusy}
+                hidden
+              />
+            </label>
+
+            <label className="btn btn-secondary" aria-disabled={isBusy}>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+              Foto etichetta OCR
+              <input
+                type="file"
+                accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                capture="environment"
+                onChange={handleLabelOcrPhotoUpload}
+                disabled={isBusy}
+                hidden
+              />
+            </label>
+          </div>
+
+          {busyMessage && (
+            <p className="action-hint section-divider" role="status">
+              {busyMessage}
+            </p>
+          )}
+
+          {slotError && (
+            <div className="alert error section-divider" role="alert">
+              <p className="alert-body">{slotError}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activePopover === 'dropdown' && (
+        <div className="compare-popover" role="listbox" aria-label={`Storico prodotti ${slotLabel}`}>
+          <div className="compare-popover-header">
+            <span className="compare-popover-title">Prodotti analizzati (Cosmos DB)</span>
+            <button
+              type="button"
+              className="compare-popover-close"
+              onClick={() => setActivePopover('none')}
+            >
+              Chiudi
+            </button>
+          </div>
+
+          {loadingHistory && availableProducts.length === 0 ? (
+            <p className="action-hint">Caricamento storico scansioni...</p>
+          ) : availableProducts.length > 0 ? (
+            <ul className="compare-dropdown-list">
+              {availableProducts.map((item) => {
+                const isSelected = selectedProduct?.id === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={`compare-dropdown-item${isSelected ? ' selected' : ''}`}
+                      onClick={() => {
+                        onSelectProduct(item);
+                        setActivePopover('none');
+                      }}
+                    >
+                      <span className="compare-dropdown-item-main">
+                        <span className="compare-dropdown-item-name">
+                          {item.productName} {item.brand ? `(${item.brand})` : ''}
+                        </span>
+                        <span className="compare-dropdown-item-sub">
+                          {formatSourceLabel(item.source)}
+                          {item.barcode ? ` • EAN: ${item.barcode}` : ''}
+                        </span>
+                      </span>
+                      <span className={getStatusBadgeClass(item.compatibilityStatus)}>
+                        {item.compatibilityStatus === 'compatible'
+                          ? 'OK'
+                          : item.compatibilityStatus === 'warning'
+                          ? 'Attenzione'
+                          : item.compatibilityStatus === 'incompatible'
+                          ? 'No'
+                          : 'N/D'}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="form-stack">
+              <p className="action-hint">
+                {isAuthenticated
+                  ? 'Nessun prodotto salvato nello storico. Clicca sul lato sinistro del box per inserire un codice EAN o caricare una foto.'
+                  : 'Accedi con Microsoft per caricare i prodotti salvati nello storico oppure clicca sul lato sinistro del box per inserire un codice EAN o una foto.'}
+              </p>
+              {!isAuthenticated && (
+                <button type="button" className="btn btn-primary" onClick={() => void onLogin()}>
+                  Accedi con Microsoft
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ProductComparisonPanel({
   isAuthenticated,
   scanHistory,
@@ -57,10 +523,6 @@ export function ProductComparisonPanel({
   const [adHocItems, setAdHocItems] = useState<ScanHistoryItem[]>([]);
   const [selectedLeftId, setSelectedLeftId] = useState<string>('');
   const [selectedRightId, setSelectedRightId] = useState<string>('');
-  const [barcodeInput, setBarcodeInput] = useState('');
-  const [targetSlot, setTargetSlot] = useState<'left' | 'right'>('left');
-  const [fetchingBarcode, setFetchingBarcode] = useState(false);
-  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const availableProducts = useMemo(() => {
     const merged = [...adHocItems, ...scanHistory];
@@ -127,129 +589,6 @@ export function ProductComparisonPanel({
     };
   }, [rightProduct, userProfile]);
 
-  const handleSwapProducts = () => {
-    setSelectedLeftId(selectedRightId);
-    setSelectedRightId(selectedLeftId);
-  };
-
-  const handleAddBarcodeToCompare = async (e: FormEvent) => {
-    e.preventDefault();
-    const cleanCode = barcodeInput.trim();
-    if (!cleanCode) return;
-
-    setFetchingBarcode(true);
-    setFetchError(null);
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/products/${encodeURIComponent(cleanCode)}`, {
-        headers: {
-          'Ocp-Apim-Subscription-Key': API_SUBSCRIPTION_KEY,
-        },
-      });
-
-      if (response.status === 404) {
-        throw new Error(`Prodotto con codice ${cleanCode} non trovato su Open Food Facts.`);
-      }
-
-      if (!response.ok) {
-        throw new Error(`Errore HTTP ${response.status} durante il recupero prodotto.`);
-      }
-
-      const raw = await response.json();
-      const prod = raw.product ? { ...raw.product, code: raw.code ?? cleanCode } : raw;
-
-      const productName: string = prod.name || prod.product_name || `Prodotto ${cleanCode}`;
-      const brand: string | undefined = prod.brand || prod.brands || undefined;
-      const ingredientsText: string = prod.ingredientsText || prod.ingredients_text || '';
-      const rawAllergens: string[] = Array.isArray(prod.allergens)
-        ? prod.allergens
-        : typeof prod.allergens === 'string'
-        ? prod.allergens.split(',')
-        : [];
-      const rawAdditives: string[] = Array.isArray(prod.additives)
-        ? prod.additives
-        : typeof prod.additives === 'string'
-        ? prod.additives.split(',')
-        : [];
-
-      const allergensDetected = Array.from(
-        new Set(
-          rawAllergens
-            .map((a) => a.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim())
-            .filter((a) => Boolean(a) && a.toLowerCase() !== 'none')
-        )
-      );
-
-      const additivesDetected = Array.from(
-        new Set(
-          rawAdditives
-            .map((a) => a.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim().toUpperCase())
-            .filter(Boolean)
-        )
-      );
-
-      const evalResult = evaluateProductCompatibility(
-        {
-          ingredientsText,
-          allergens: allergensDetected,
-          additives: additivesDetected,
-        },
-        userProfile
-      );
-
-      let createdItem: ScanHistoryItem = {
-        id: `local-${cleanCode}-${Date.now()}`,
-        userId: 'guest',
-        source: 'barcode',
-        barcode: prod.barcode || prod.code || cleanCode,
-        productName,
-        brand,
-        ingredientsText,
-        allergensDetected,
-        additivesDetected,
-        compatibilityStatus: evalResult.status,
-        compatibilityReasons: evalResult.reasons,
-        scannedAt: new Date().toISOString(),
-      };
-
-      if (isAuthenticated) {
-        try {
-          const idToken = await acquireIdToken();
-          if (idToken) {
-            createdItem = await createScanHistoryItem(idToken, {
-              source: 'barcode',
-              barcode: createdItem.barcode,
-              productName,
-              brand,
-              ingredientsText,
-              allergensDetected,
-              additivesDetected,
-              compatibilityStatus: evalResult.status,
-              compatibilityReasons: evalResult.reasons,
-            });
-            await onRefreshHistory();
-          }
-        } catch {
-          // Mantiene comunque l'elemento disponibile in locale per il confronto
-        }
-      }
-
-      setAdHocItems((prev) => [createdItem, ...prev]);
-      if (targetSlot === 'left') {
-        setSelectedLeftId(createdItem.id);
-        setTargetSlot('right');
-      } else {
-        setSelectedRightId(createdItem.id);
-        setTargetSlot('left');
-      }
-      setBarcodeInput('');
-    } catch (err) {
-      setFetchError(err instanceof Error ? err.message : 'Impossibile recuperare il prodotto.');
-    } finally {
-      setFetchingBarcode(false);
-    }
-  };
-
   const comparisonSummary = useMemo(() => {
     if (!leftProduct || !rightProduct) return null;
 
@@ -311,216 +650,52 @@ export function ProductComparisonPanel({
     <>
       <section className="card">
         <div className="card-header">
-          <span className="card-eyebrow">SELETTORE RAPIDO DA COSMOS DB</span>
+          <span className="card-eyebrow">CONFRONTO MULTIMODALE E STORICO COSMOS DB</span>
           <h2 className="card-title">Confronto Affiancato tra Due Prodotti</h2>
           <p className="card-subtitle">
-            Seleziona due prodotti già analizzati (da codice a barre o foto OCR) oppure aggiungine
-            uno al volo tramite codice EAN per confrontare allergeni, additivi e compatibilità.
+            Premi la freccia a destra di ciascun box per scegliere dallo storico salvato, oppure
+            clicca sul lato sinistro per inserire un codice a barre o caricare una foto di codice a
+            barre o etichetta.
           </p>
         </div>
 
-        {!isAuthenticated && (
-          <div className="alert info" role="status">
-            <span className="alert-icon" aria-hidden="true">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="16" x2="12" y2="12" />
-                <line x1="12" y1="8" x2="12.01" y2="8" />
-              </svg>
-            </span>
-            <div className="form-stack">
-              <div>
-                <span className="alert-title">Accedi per caricare lo storico da Cosmos DB</span>
-                <p className="alert-body">
-                  Con il tuo account Microsoft ritrovi automaticamente tutti i prodotti già
-                  scansionati. Puoi comunque confrontare due prodotti inserendo i codici a barre qui
-                  sotto.
-                </p>
-              </div>
-              <div className="action-row">
-                <button type="button" className="btn btn-primary" onClick={() => void onLogin()}>
-                  Accedi con Microsoft
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <div className="compare-selectors">
+          <ProductSlotSelector
+            slotLabel="Prodotto A"
+            selectedProduct={leftProduct}
+            availableProducts={availableProducts}
+            isAuthenticated={isAuthenticated}
+            loadingHistory={loadingHistory}
+            userProfile={userProfile}
+            onSelectProduct={(item) => setSelectedLeftId(item.id)}
+            onNewProductLoaded={(item) => {
+              setAdHocItems((prev) => [item, ...prev]);
+              setSelectedLeftId(item.id);
+            }}
+            onLogin={onLogin}
+            onRefreshHistory={onRefreshHistory}
+            acquireIdToken={acquireIdToken}
+          />
 
-        <div className="compare-selectors section-divider">
-          <div className="compare-selector-box">
-            <label htmlFor="compare-left-select" className="field-label">
-              Prodotto A
-            </label>
-            <select
-              id="compare-left-select"
-              className="text-input"
-              value={selectedLeftId}
-              onChange={(e) => setSelectedLeftId(e.target.value)}
-              disabled={loadingHistory && availableProducts.length === 0}
-            >
-              <option value="">-- Seleziona Prodotto A --</option>
-              {availableProducts.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.productName} {item.brand ? `(${item.brand})` : ''} —{' '}
-                  {formatSourceLabel(item.source)}
-                </option>
-              ))}
-            </select>
-          </div>
+          <div className="compare-vertical-divider" aria-hidden="true" />
 
-          <div className="compare-swap-col">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleSwapProducts}
-              disabled={!selectedLeftId && !selectedRightId}
-              title="Inverti Prodotto A e Prodotto B"
-            >
-              Inverti A / B
-            </button>
-          </div>
-
-          <div className="compare-selector-box">
-            <label htmlFor="compare-right-select" className="field-label">
-              Prodotto B
-            </label>
-            <select
-              id="compare-right-select"
-              className="text-input"
-              value={selectedRightId}
-              onChange={(e) => setSelectedRightId(e.target.value)}
-              disabled={loadingHistory && availableProducts.length === 0}
-            >
-              <option value="">-- Seleziona Prodotto B --</option>
-              {availableProducts.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.productName} {item.brand ? `(${item.brand})` : ''} —{' '}
-                  {formatSourceLabel(item.source)}
-                </option>
-              ))}
-            </select>
-          </div>
+          <ProductSlotSelector
+            slotLabel="Prodotto B"
+            selectedProduct={rightProduct}
+            availableProducts={availableProducts}
+            isAuthenticated={isAuthenticated}
+            loadingHistory={loadingHistory}
+            userProfile={userProfile}
+            onSelectProduct={(item) => setSelectedRightId(item.id)}
+            onNewProductLoaded={(item) => {
+              setAdHocItems((prev) => [item, ...prev]);
+              setSelectedRightId(item.id);
+            }}
+            onLogin={onLogin}
+            onRefreshHistory={onRefreshHistory}
+            acquireIdToken={acquireIdToken}
+          />
         </div>
-
-        <form onSubmit={handleAddBarcodeToCompare} className="section-divider">
-          <label htmlFor="compare-barcode-input" className="field-label">
-            Aggiungi un prodotto al confronto tramite codice a barre (EAN / UPC)
-          </label>
-          <div className="search-form">
-            <div className="input-wrapper">
-              <span className="input-icon" aria-hidden="true">
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="11" cy="11" r="8" />
-                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                </svg>
-              </span>
-              <input
-                id="compare-barcode-input"
-                type="text"
-                inputMode="numeric"
-                className="text-input with-icon"
-                placeholder="Es. 8076809513753"
-                value={barcodeInput}
-                onChange={(e) => setBarcodeInput(e.target.value)}
-              />
-            </div>
-
-            <select
-              aria-label="Slot di destinazione"
-              className="text-input compare-slot-select"
-              value={targetSlot}
-              onChange={(e) => setTargetSlot(e.target.value as 'left' | 'right')}
-            >
-              <option value="left">Inserisci in Prodotto A</option>
-              <option value="right">Inserisci in Prodotto B</option>
-            </select>
-
-            <button type="submit" className="btn btn-primary" disabled={fetchingBarcode}>
-              {fetchingBarcode ? 'Caricamento...' : 'Carica nel confronto'}
-            </button>
-          </div>
-
-          <div className="chip-row section-divider">
-            <span className="action-hint">Codici rapidi di prova:</span>
-            <button
-              type="button"
-              className="chip"
-              onClick={() => setBarcodeInput('3017620422003')}
-              disabled={fetchingBarcode}
-            >
-              Nutella (3017620422003)
-            </button>
-            <button
-              type="button"
-              className="chip"
-              onClick={() => setBarcodeInput('8076809513753')}
-              disabled={fetchingBarcode}
-            >
-              Spaghetti Barilla (8076809513753)
-            </button>
-            <button
-              type="button"
-              className="chip"
-              onClick={() => setBarcodeInput('5449000000996')}
-              disabled={fetchingBarcode}
-            >
-              Coca-Cola (5449000000996)
-            </button>
-            {isAuthenticated && (
-              <button
-                type="button"
-                className="chip"
-                onClick={() => void onRefreshHistory()}
-                disabled={loadingHistory}
-              >
-                {loadingHistory ? 'Aggiornamento storico...' : 'Aggiorna elenco da Cosmos DB'}
-              </button>
-            )}
-          </div>
-        </form>
-
-        {fetchError && (
-          <div className="alert error section-divider" role="alert">
-            <span className="alert-icon" aria-hidden="true">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
-            </span>
-            <div>
-              <span className="alert-title">Prodotto non aggiunto</span>
-              <p className="alert-body">{fetchError}</p>
-            </div>
-          </div>
-        )}
       </section>
 
       {leftProduct && rightProduct && comparisonSummary && (
@@ -561,8 +736,8 @@ export function ProductComparisonPanel({
 
               {!product ? (
                 <p className="card-subtitle section-divider">
-                  Seleziona un prodotto dal menu a tendina o carica un codice a barre per questo
-                  slot.
+                  Usa il selettore in alto per scegliere dallo storico o acquisire un prodotto via
+                  codice a barre o foto.
                 </p>
               ) : (
                 <>

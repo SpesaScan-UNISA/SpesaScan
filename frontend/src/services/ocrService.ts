@@ -1,4 +1,4 @@
-﻿export interface OcrExtractedData {
+export interface OcrExtractedData {
   productName: string | null;
   ingredientsText: string | null;
   allergens: string[];
@@ -14,6 +14,10 @@ export interface OcrJobResult {
   completedAt?: string;
   failedAt?: string;
   error?: string;
+  detectedLanguage?: string;
+  detectionConfidence?: number;
+  isTranslated?: boolean;
+  originalRawText?: string;
   rawText?: string;
   lines?: string[];
   extracted?: OcrExtractedData;
@@ -109,8 +113,8 @@ export async function analyzeLabelImage(
     throw new Error(`Caricamento su Blob Storage fallito (${uploadRes.status})`);
   }
 
-  // 3. Polling asincrono (Claim-Check) fino al completamento di Document Intelligence
-  onStatusChange?.("Analisi OCR dell'etichetta in corso (Azure AI)...");
+  // 3. Polling asincrono (Claim-Check) fino al completamento di Document Intelligence + Translator
+  onStatusChange?.("Lettura OCR e traduzione automatica in corso (Azure AI)...");
   for (let attempt = 0; attempt < 20; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
 

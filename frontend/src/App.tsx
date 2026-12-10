@@ -4,8 +4,10 @@ import { useIsAuthenticated, useMsal } from '@azure/msal-react';
 import { LabelOcrScanner } from './components/LabelOcrScanner';
 import { IngredientsAnalyzer } from './components/IngredientsAnalyzer';
 import { UserProfilePanel } from './components/UserProfilePanel';
+import { ProductComparisonPanel } from './components/ProductComparisonPanel';
 import { isEntraConfigured, loginRequest } from './config/msalConfig';
 import { decodeBarcodeFromImage } from './services/barcodeImageService';
+import { translateTextToItalian } from './services/translationService';
 import {
   createScanHistoryItem,
   evaluateProductCompatibility,
@@ -13,6 +15,7 @@ import {
   getUserProfile,
   saveUserProfile,
   type CompatibilityEvaluation,
+  type ScanHistoryItem,
   type UserDietaryProfile,
 } from './services/userDataService';
 import './App.css';
@@ -38,7 +41,7 @@ interface ProductData {
   [key: string]: unknown;
 }
 
-type ActiveMode = 'barcode' | 'ocr' | 'profile';
+type ActiveMode = 'barcode' | 'ocr' | 'profile' | 'compare';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '') ?? '';
 const API_SUBSCRIPTION_KEY = (import.meta.env.VITE_APIM_SUBSCRIPTION_KEY as string | undefined)?.trim() ?? '';
@@ -187,7 +190,13 @@ export default function App() {
   const [notFoundCode, setNotFoundCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [translatingIngredients, setTranslatingIngredients] = useState(false);
+  const [translatedIngredientsText, setTranslatedIngredientsText] = useState<string | null>(null);
+  const [detectedIngredientsLang, setDetectedIngredientsLang] = useState<string | null>(null);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+
   const [userProfile, setUserProfile] = useState<UserDietaryProfile | null>(null);
+  const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -219,6 +228,7 @@ export default function App() {
   const loadUserCloudData = useCallback(async () => {
     if (!isAuthenticated) {
       setUserProfile(null);
+      setScanHistory([]);
       return;
     }
 
@@ -245,7 +255,7 @@ export default function App() {
       }
 
       if (historyResult.status === 'fulfilled') {
-      } else {
+        setScanHistory(historyResult.value);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Errore autenticazione Entra ID';
@@ -281,6 +291,7 @@ export default function App() {
       postLogoutRedirectUri: window.location.origin,
     });
     setUserProfile(null);
+    setScanHistory([]);
     setCompatibility(null);
     setSavedToHistoryBanner(false);
   };
@@ -305,7 +316,8 @@ export default function App() {
       if (product) {
         const evalResult = evaluateProductCompatibility(
           {
-            ingredientsText: product.ingredientsText || product.ingredients_text || '',
+            ingredientsText:
+              translatedIngredientsText || product.ingredientsText || product.ingredients_text || '',
             allergens: translateAllergensToItalian(product.allergens),
             additives: cleanAdditiveList(product.additives),
           },
@@ -329,6 +341,7 @@ export default function App() {
     setDetectedFromPhoto(null);
     setShowAiAnalyzer(false);
     setProfileSaveSuccess(false);
+    setTranslationError(null);
   };
 
   const searchProduct = async (codeToSearch: string) => {
@@ -342,6 +355,9 @@ export default function App() {
     setCompatibility(null);
     setSavedToHistoryBanner(false);
     setShowAiAnalyzer(false);
+    setTranslatedIngredientsText(null);
+    setDetectedIngredientsLang(null);
+    setTranslationError(null);
 
     try {
       const response = await fetch(`${API_BASE_URL}/products/${encodeURIComponent(cleanCode)}`, {
@@ -383,7 +399,7 @@ export default function App() {
         try {
           const idToken = await acquireIdToken();
           if (idToken) {
-            await createScanHistoryItem(idToken, {
+            const savedScan = await createScanHistoryItem(idToken, {
               source: 'barcode',
               barcode: normalized.barcode || normalized.code || cleanCode,
               productName: normalizedName,
@@ -394,6 +410,7 @@ export default function App() {
               compatibilityStatus: evalResult.status,
               compatibilityReasons: evalResult.reasons,
             });
+            setScanHistory((prev) => [savedScan, ...prev]);
             setSavedToHistoryBanner(true);
           }
         } catch {
@@ -405,6 +422,37 @@ export default function App() {
       setError(`Impossibile contattare il backend: ${message}`);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleTranslateIngredients = async () => {
+    const sourceText = (product?.ingredientsText || product?.ingredients_text || '').trim();
+    if (!sourceText || !product) return;
+
+    setTranslatingIngredients(true);
+    setTranslationError(null);
+
+    try {
+      const translation = await translateTextToItalian(sourceText, 'it');
+      setDetectedIngredientsLang(translation.detectedLanguage);
+      const finalText = translation.translatedText || sourceText;
+      setTranslatedIngredientsText(finalText);
+
+      const evalResult = evaluateProductCompatibility(
+        {
+          ingredientsText: finalText,
+          allergens: translateAllergensToItalian(product.allergens),
+          additives: cleanAdditiveList(product.additives),
+        },
+        userProfile
+      );
+      setCompatibility(evalResult);
+    } catch (err) {
+      setTranslationError(
+        err instanceof Error ? err.message : 'Impossibile tradurre gli ingredienti.'
+      );
+    } finally {
+      setTranslatingIngredients(false);
     }
   };
 
@@ -432,6 +480,9 @@ export default function App() {
     setSavedToHistoryBanner(false);
     setDetectedFromPhoto(null);
     setShowAiAnalyzer(false);
+    setTranslatedIngredientsText(null);
+    setDetectedIngredientsLang(null);
+    setTranslationError(null);
 
     try {
       const decodedCode = await decodeBarcodeFromImage(file);
@@ -448,16 +499,16 @@ export default function App() {
     }
   };
 
-
   const rawProductName = product?.name || product?.product_name || '';
   const rawIngredientsText = product?.ingredientsText || product?.ingredients_text || '';
+  const effectiveIngredientsText = translatedIngredientsText || rawIngredientsText;
 
   const displayName = rawProductName || 'Nome prodotto non disponibile';
   const displayBrand = product?.brand || product?.brands || 'Marca non specificata';
   const displayNutri = (product?.nutriscore || product?.nutriscore_grade || 'N/D').toString().toUpperCase();
   const displayNova = product?.novaGroup ?? product?.nova_group;
   const displayIngredients =
-    rawIngredientsText || 'Elenco ingredienti non disponibile per questo prodotto.';
+    effectiveIngredientsText || 'Elenco ingredienti non disponibile per questo prodotto.';
   const displayImage = product?.imageUrl || product?.image_url;
 
   const allergenList = translateAllergensToItalian(product?.allergens);
@@ -537,7 +588,14 @@ export default function App() {
           >
             Profilo alimentare
           </button>
-          </nav>
+          <button
+            type="button"
+            className={`mode-tab${activeMode === 'compare' ? ' active' : ''}`}
+            onClick={() => switchMode('compare')}
+          >
+            Confronto prodotti
+          </button>
+        </nav>
 
         {activeMode === 'barcode' && (
           <>
@@ -768,7 +826,36 @@ export default function App() {
                         </svg>
                         Ingredienti dichiarati
                       </h4>
+                      {detectedIngredientsLang && (
+                        <div className="chip-row">
+                          <span className="tag-badge info">
+                            Lingua rilevata: {detectedIngredientsLang.toUpperCase()}
+                            {detectedIngredientsLang.toLowerCase() !== 'it'
+                              ? ' • Tradotto in italiano'
+                              : ' • Già in italiano'}
+                          </span>
+                        </div>
+                      )}
                       <p className="ingredients-text">{displayIngredients}</p>
+                      {rawIngredientsText && (
+                        <div className="action-row section-divider">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => void handleTranslateIngredients()}
+                            disabled={translatingIngredients}
+                          >
+                            {translatingIngredients
+                              ? 'Traduzione con Azure AI...'
+                              : translatedIngredientsText
+                              ? 'Aggiorna traduzione (Azure AI)'
+                              : 'Traduci ingredienti in italiano (Azure AI)'}
+                          </button>
+                        </div>
+                      )}
+                      {translationError && (
+                        <p className="action-hint section-divider">{translationError}</p>
+                      )}
                     </div>
 
                     <div className="detail-section">
@@ -837,13 +924,20 @@ export default function App() {
             {!isBusy && product && showAiAnalyzer && (
               <IngredientsAnalyzer
                 initialProductName={rawProductName}
-                initialIngredientsText={rawIngredientsText}
+                initialIngredientsText={effectiveIngredientsText}
               />
             )}
           </>
         )}
 
-        {activeMode === 'ocr' && <LabelOcrScanner />}
+        {activeMode === 'ocr' && (
+          <LabelOcrScanner
+            isAuthenticated={isAuthenticated}
+            userProfile={userProfile}
+            acquireIdToken={acquireIdToken}
+            onScanSaved={() => void loadUserCloudData()}
+          />
+        )}
 
         {activeMode === 'profile' && (
           <UserProfilePanel
@@ -860,7 +954,18 @@ export default function App() {
           />
         )}
 
-        </main>
+        {activeMode === 'compare' && (
+          <ProductComparisonPanel
+            isAuthenticated={isAuthenticated}
+            scanHistory={scanHistory}
+            userProfile={userProfile}
+            loadingHistory={loadingProfile}
+            onLogin={handleLogin}
+            onRefreshHistory={loadUserCloudData}
+            acquireIdToken={acquireIdToken}
+          />
+        )}
+      </main>
 
       <footer className="footer">
         &copy; {new Date().getFullYear()} SpesaScan. Tutti i diritti riservati.

@@ -1,5 +1,11 @@
 import { useState, type ChangeEvent } from "react";
 import { analyzeLabelImage, type OcrJobResult } from "../services/ocrService";
+import {
+  createScanHistoryItem,
+  evaluateProductCompatibility,
+  type CompatibilityEvaluation,
+  type UserDietaryProfile,
+} from "../services/userDataService";
 import { IngredientsAnalyzer } from "./IngredientsAnalyzer";
 
 export interface OcrExtractedPayload {
@@ -7,11 +13,25 @@ export interface OcrExtractedPayload {
   ingredientsText: string;
 }
 
-export function LabelOcrScanner() {
+interface LabelOcrScannerProps {
+  isAuthenticated?: boolean;
+  userProfile?: UserDietaryProfile | null;
+  acquireIdToken?: () => Promise<string | null>;
+  onScanSaved?: () => void;
+}
+
+export function LabelOcrScanner({
+  isAuthenticated = false,
+  userProfile = null,
+  acquireIdToken,
+  onScanSaved,
+}: LabelOcrScannerProps) {
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<OcrJobResult | null>(null);
+  const [compatibility, setCompatibility] = useState<CompatibilityEvaluation | null>(null);
+  const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
   const [showAiAnalyzer, setShowAiAnalyzer] = useState(false);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -21,11 +41,54 @@ export function LabelOcrScanner() {
     setLoading(true);
     setError(null);
     setResult(null);
+    setCompatibility(null);
+    setSavedToHistoryBanner(false);
     setShowAiAnalyzer(false);
 
     try {
       const ocrResult = await analyzeLabelImage(file, setStatusMessage);
       setResult(ocrResult);
+
+      const extracted = ocrResult.extracted;
+      const resolvedIngredients = (
+        extracted?.ingredientsText ||
+        ocrResult.rawText ||
+        ""
+      ).trim();
+      const detectedAllergens = extracted?.allergens || [];
+      const detectedProductName =
+        extracted?.productName?.trim() || `Etichetta OCR (${new Date().toLocaleDateString("it-IT")})`;
+
+      const evalResult = evaluateProductCompatibility(
+        {
+          ingredientsText: resolvedIngredients,
+          allergens: detectedAllergens,
+          additives: [],
+        },
+        userProfile
+      );
+      setCompatibility(evalResult);
+
+      if (isAuthenticated && acquireIdToken) {
+        try {
+          const idToken = await acquireIdToken();
+          if (idToken) {
+            await createScanHistoryItem(idToken, {
+              source: "ocr",
+              productName: detectedProductName,
+              ingredientsText: resolvedIngredients,
+              allergensDetected: detectedAllergens,
+              additivesDetected: [],
+              compatibilityStatus: evalResult.status,
+              compatibilityReasons: evalResult.reasons,
+            });
+            setSavedToHistoryBanner(true);
+            onScanSaved?.();
+          }
+        } catch {
+          // Non bloccare la visualizzazione OCR se il salvataggio storico fallisce
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Errore imprevisto durante l'OCR.");
     } finally {
@@ -47,11 +110,11 @@ export function LabelOcrScanner() {
     <>
       <section className="card">
         <div className="card-header">
-          <span className="card-eyebrow">AZURE AI DOCUMENT INTELLIGENCE</span>
+          <span className="card-eyebrow">AZURE AI DOCUMENT INTELLIGENCE + TRANSLATOR</span>
           <h2 className="card-title">Analisi Etichetta da Foto (OCR)</h2>
           <p className="card-subtitle">
-            Non trovi il codice a barre? Scatta o carica una foto degli ingredienti e della tabella
-            nutrizionale.
+            Scatta o carica una foto degli ingredienti e della tabella nutrizionale: anche le
+            etichette estere vengono tradotte automaticamente in italiano.
           </p>
         </div>
 
@@ -107,7 +170,7 @@ export function LabelOcrScanner() {
             <div>
               <span className="alert-title">Elaborazione immagine in corso</span>
               <p className="alert-body">
-                {statusMessage || "Caricamento e lettura etichetta tramite Azure AI..."}
+                {statusMessage || "Caricamento, lettura OCR e traduzione tramite Azure AI..."}
               </p>
             </div>
           </div>
@@ -138,10 +201,61 @@ export function LabelOcrScanner() {
           </div>
         )}
 
+        {!loading && result && compatibility && compatibility.status !== "unknown" && (
+          <div
+            className={`alert section-divider ${
+              compatibility.status === "compatible"
+                ? "success"
+                : compatibility.status === "warning"
+                ? "warning"
+                : "error"
+            }`}
+            role="status"
+          >
+            <span className="alert-icon" aria-hidden="true">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+            </span>
+            <div>
+              <span className="alert-title">
+                {compatibility.status === "compatible"
+                  ? "Etichetta compatibile con il tuo profilo alimentare"
+                  : compatibility.status === "warning"
+                  ? "Attenzione: verifica gli ingredienti per il tuo profilo"
+                  : "Allerta: prodotto NON compatibile con il tuo profilo"}
+              </span>
+              <p className="alert-body">{compatibility.reasons.join(" • ")}</p>
+            </div>
+          </div>
+        )}
+
         {!loading && result && (
           <div className="section-divider">
             <div className="chip-row">
               <span className="tag-badge success">Scansione OCR completata</span>
+              {result.isTranslated && result.detectedLanguage && (
+                <span className="tag-badge info">
+                  Tradotto automaticamente da {result.detectedLanguage.toUpperCase()} a IT
+                </span>
+              )}
+              {!result.isTranslated && result.detectedLanguage && (
+                <span className="tag-badge neutral">
+                  Lingua rilevata: {result.detectedLanguage.toUpperCase()}
+                </span>
+              )}
+              {savedToHistoryBanner && (
+                <span className="tag-badge success">Salvato nello storico</span>
+              )}
             </div>
 
             <div className="details-grid">
@@ -204,6 +318,15 @@ export function LabelOcrScanner() {
               <details className="raw-json">
                 <summary>Mostra testo completo estratto dall&apos;OCR</summary>
                 <pre>{result.rawText}</pre>
+              </details>
+            )}
+
+            {result.isTranslated && result.originalRawText && (
+              <details className="raw-json">
+                <summary>
+                  Mostra testo originale in lingua estera ({result.detectedLanguage?.toUpperCase()})
+                </summary>
+                <pre>{result.originalRawText}</pre>
               </details>
             )}
           </div>

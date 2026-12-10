@@ -20,6 +20,20 @@ interface LabelOcrScannerProps {
   onScanSaved?: () => void;
 }
 
+function getCompatibilityAlertClass(status: CompatibilityEvaluation["status"]): string {
+  if (status === "compatible") return "alert success section-divider";
+  if (status === "incompatible") return "alert error section-divider";
+  if (status === "warning") return "alert warning section-divider";
+  return "alert info section-divider";
+}
+
+function getCompatibilityTitle(status: CompatibilityEvaluation["status"]): string {
+  if (status === "compatible") return "Compatibile con il tuo profilo alimentare";
+  if (status === "incompatible") return "Non compatibile con il tuo profilo alimentare";
+  if (status === "warning") return "Attenzione: verifica gli ingredienti rilevati";
+  return "Profilo alimentare non impostato";
+}
+
 export function LabelOcrScanner({
   isAuthenticated = false,
   userProfile = null,
@@ -32,7 +46,6 @@ export function LabelOcrScanner({
   const [result, setResult] = useState<OcrJobResult | null>(null);
   const [compatibility, setCompatibility] = useState<CompatibilityEvaluation | null>(null);
   const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
-  const [showAiAnalyzer, setShowAiAnalyzer] = useState(false);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -43,7 +56,6 @@ export function LabelOcrScanner({
     setResult(null);
     setCompatibility(null);
     setSavedToHistoryBanner(false);
-    setShowAiAnalyzer(false);
 
     try {
       const ocrResult = await analyzeLabelImage(file, setStatusMessage);
@@ -57,7 +69,8 @@ export function LabelOcrScanner({
       ).trim();
       const detectedAllergens = extracted?.allergens || [];
       const detectedProductName =
-        extracted?.productName?.trim() || `Etichetta OCR (${new Date().toLocaleDateString("it-IT")})`;
+        extracted?.productName?.trim() ||
+        `Etichetta OCR (${new Date().toLocaleDateString("it-IT")})`;
 
       const evalResult = evaluateProductCompatibility(
         {
@@ -86,7 +99,7 @@ export function LabelOcrScanner({
             onScanSaved?.();
           }
         } catch {
-          // Non bloccare la visualizzazione OCR se il salvataggio storico fallisce
+          // Non bloccare la visualizzazione OCR se il salvataggio nello storico fallisce
         }
       }
     } catch (err) {
@@ -113,8 +126,9 @@ export function LabelOcrScanner({
           <span className="card-eyebrow">AZURE AI DOCUMENT INTELLIGENCE + TRANSLATOR</span>
           <h2 className="card-title">Analisi Etichetta da Foto (OCR)</h2>
           <p className="card-subtitle">
-            Scatta o carica una foto degli ingredienti e della tabella nutrizionale: anche le
-            etichette estere vengono tradotte automaticamente in italiano.
+            Non trovi il codice a barre? Scatta o carica una foto degli ingredienti e della tabella
+            nutrizionale: il testo viene estratto, tradotto automaticamente in italiano se necessario
+            e analizzato con Azure AI.
           </p>
         </div>
 
@@ -170,7 +184,7 @@ export function LabelOcrScanner({
             <div>
               <span className="alert-title">Elaborazione immagine in corso</span>
               <p className="alert-body">
-                {statusMessage || "Caricamento, lettura OCR e traduzione tramite Azure AI..."}
+                {statusMessage || "Caricamento e lettura etichetta tramite Azure AI..."}
               </p>
             </div>
           </div>
@@ -201,64 +215,30 @@ export function LabelOcrScanner({
           </div>
         )}
 
-        {!loading && result && compatibility && compatibility.status !== "unknown" && (
-          <div
-            className={`alert section-divider ${
-              compatibility.status === "compatible"
-                ? "success"
-                : compatibility.status === "warning"
-                ? "warning"
-                : "error"
-            }`}
-            role="status"
-          >
-            <span className="alert-icon" aria-hidden="true">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              </svg>
-            </span>
-            <div>
-              <span className="alert-title">
-                {compatibility.status === "compatible"
-                  ? "Etichetta compatibile con il tuo profilo alimentare"
-                  : compatibility.status === "warning"
-                  ? "Attenzione: verifica gli ingredienti per il tuo profilo"
-                  : "Allerta: prodotto NON compatibile con il tuo profilo"}
-              </span>
-              <p className="alert-body">{compatibility.reasons.join(" • ")}</p>
-            </div>
-          </div>
-        )}
-
         {!loading && result && (
           <div className="section-divider">
             <div className="chip-row">
               <span className="tag-badge success">Scansione OCR completata</span>
               {result.isTranslated && result.detectedLanguage && (
                 <span className="tag-badge info">
-                  Tradotto automaticamente da {result.detectedLanguage.toUpperCase()} a IT
-                </span>
-              )}
-              {!result.isTranslated && result.detectedLanguage && (
-                <span className="tag-badge neutral">
-                  Lingua rilevata: {result.detectedLanguage.toUpperCase()}
+                  Tradotto automaticamente ({result.detectedLanguage.toUpperCase()} &rarr; IT)
                 </span>
               )}
               {savedToHistoryBanner && (
-                <span className="tag-badge success">Salvato nello storico</span>
+                <span className="tag-badge neutral">Salvato nello storico</span>
               )}
             </div>
 
-            <div className="details-grid">
+            {compatibility && compatibility.reasons.length > 0 && (
+              <div className={getCompatibilityAlertClass(compatibility.status)} role="status">
+                <div>
+                  <span className="alert-title">{getCompatibilityTitle(compatibility.status)}</span>
+                  <p className="alert-body">{compatibility.reasons.join(" • ")}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="details-grid section-divider">
               {extracted?.productName && (
                 <div className="detail-section">
                   <h4>Prodotto rilevato</h4>
@@ -266,25 +246,28 @@ export function LabelOcrScanner({
                 </div>
               )}
 
-              {extracted?.allergens && extracted.allergens.length > 0 && (
-                <div className="detail-section">
-                  <h4>Allergeni rilevati</h4>
-                  <div className="badge-list">
-                    {extracted.allergens.map((allergen) => (
+              <div className="detail-section">
+                <h4>Allergeni rilevati ({extracted?.allergens?.length || 0})</h4>
+                <div className="badge-list">
+                  {extracted?.allergens && extracted.allergens.length > 0 ? (
+                    extracted.allergens.map((allergen) => (
                       <span key={allergen} className="tag-badge allergen">
                         {allergen}
                       </span>
-                    ))}
-                  </div>
+                    ))
+                  ) : (
+                    <span className="tag-badge safe">Nessun allergene segnalato</span>
+                  )}
                 </div>
-              )}
+              </div>
 
-              {extracted?.ingredientsText && (
-                <div className="detail-section">
-                  <h4>Ingredienti estratti</h4>
-                  <p className="ingredients-text">{extracted.ingredientsText}</p>
-                </div>
-              )}
+              <div className="detail-section">
+                <h4>Ingredienti estratti</h4>
+                <p className="ingredients-text">
+                  {resolvedIngredients ||
+                    "Nessun testo ingredienti leggibile rilevato dall'immagine."}
+                </p>
+              </div>
 
               {nutritionEntries.length > 0 && (
                 <div className="detail-section">
@@ -299,32 +282,15 @@ export function LabelOcrScanner({
                 </div>
               )}
             </div>
-
-            {resolvedIngredients && (
-              <div className="action-row section-divider">
-                <button
-                  type="button"
-                  className={showAiAnalyzer ? "btn btn-tertiary" : "btn btn-primary"}
-                  onClick={() => setShowAiAnalyzer((prev) => !prev)}
-                >
-                  {showAiAnalyzer
-                    ? "Chiudi analisi ingredienti AI"
-                    : "Analizza ingredienti con AI (RAG EFSA/UE)"}
-                </button>
-              </div>
-            )}
-
-            
-
-            
           </div>
         )}
       </section>
 
-      {!loading && result && showAiAnalyzer && resolvedIngredients && (
+      {!loading && result && (
         <IngredientsAnalyzer
-          initialProductName={extracted?.productName || ""}
+          initialProductName={extracted?.productName || "Prodotto da etichetta OCR"}
           initialIngredientsText={resolvedIngredients}
+          autoAnalyze={true}
         />
       )}
     </>

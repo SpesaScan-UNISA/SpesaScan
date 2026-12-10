@@ -91,27 +91,43 @@ export default function App() {
   const [profileSaveSuccess, setProfileSaveSuccess] = useState(false);
   const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
 
-  const acquireIdToken = useCallback(async (): Promise<string | null> => {
-    const account = instance.getActiveAccount() || accounts[0];
-    if (!account) return null;
+  const acquireIdToken = useCallback(
+    async (allowInteractive = false): Promise<string | null> => {
+      const account = instance.getActiveAccount() || accounts[0];
+      if (!account) return null;
 
-    try {
-      const result = await instance.acquireTokenSilent({
-        ...loginRequest,
-        account,
-      });
-      return result.idToken;
-    } catch (err) {
-      if (err instanceof InteractionRequiredAuthError) {
-        const result = await instance.acquireTokenPopup({
+      try {
+        const result = await instance.acquireTokenSilent({
           ...loginRequest,
           account,
         });
         return result.idToken;
+      } catch (err) {
+        if (err instanceof InteractionRequiredAuthError) {
+          if (!allowInteractive) {
+            throw new Error(
+              "Sessione Microsoft scaduta: clicca su 'Accedi con Microsoft' per rinnovare l'accesso."
+            );
+          }
+          try {
+            const result = await instance.acquireTokenPopup({
+              ...loginRequest,
+              account,
+            });
+            return result.idToken;
+          } catch {
+            await instance.acquireTokenRedirect({
+              ...loginRequest,
+              account,
+            });
+            return null;
+          }
+        }
+        throw err;
       }
-      throw err;
-    }
-  }, [instance, accounts]);
+    },
+    [instance, accounts]
+  );
 
   const loadUserCloudData = useCallback(async () => {
     if (!isAuthenticated) {
@@ -174,10 +190,16 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    await instance.logoutPopup({
+    const logoutOptions = {
       account: activeAccount || undefined,
       postLogoutRedirectUri: window.location.origin,
-    });
+    };
+    try {
+      await instance.logoutPopup(logoutOptions);
+    } catch {
+      await instance.logoutRedirect(logoutOptions);
+      return;
+    }
     setUserProfile(null);
     setScanHistory([]);
     setCompatibility(null);
@@ -192,7 +214,7 @@ export default function App() {
     setProfileSaveSuccess(false);
 
     try {
-      const idToken = await acquireIdToken();
+      const idToken = await acquireIdToken(true);
       if (!idToken) {
         throw new Error('Sessione utente non valida. Effettua nuovamente il login.');
       }

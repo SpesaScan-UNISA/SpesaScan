@@ -4,7 +4,7 @@ import { useIsAuthenticated, useMsal } from '@azure/msal-react';
 import { LabelOcrScanner } from './components/LabelOcrScanner';
 import { IngredientsAnalyzer } from './components/IngredientsAnalyzer';
 import { UserProfilePanel } from './components/UserProfilePanel';
-import { cleanAdditiveList, formatIngredientsText, translateAllergensToItalian } from './utils/productTextUtils';
+import { cleanAdditiveList, cleanDisplayLabel, formatIngredientsText, translateAllergensToItalian } from './utils/productTextUtils';
 import { ProductComparisonPanel } from './components/ProductComparisonPanel';
 import { isEntraConfigured, loginRequest } from './config/msalConfig';
 import { decodeBarcodeFromImage } from './services/barcodeImageService';
@@ -377,12 +377,12 @@ export default function App() {
     }
   };
 
-  const rawProductName = product?.name || product?.product_name || '';
+  const rawProductName = cleanDisplayLabel(product?.name || product?.product_name || '');
   const rawIngredientsText = product?.ingredientsText || product?.ingredients_text || '';
-  const effectiveIngredientsText = translatedIngredientsText || rawIngredientsText;
+  const effectiveIngredientsText = formatIngredientsText(translatedIngredientsText || rawIngredientsText);
 
   const displayName = rawProductName || 'Nome prodotto non disponibile';
-  const displayBrand = product?.brand || product?.brands || 'Marca non specificata';
+  const displayBrand = cleanDisplayLabel(product?.brand || product?.brands || '') || 'Marca non specificata';
   const displayNutri = (product?.nutriscore || product?.nutriscore_grade || 'N/D').toString().toUpperCase();
   const displayNova = product?.novaGroup ?? product?.nova_group;
   const displayIngredients =

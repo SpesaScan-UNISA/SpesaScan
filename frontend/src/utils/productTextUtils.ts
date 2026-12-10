@@ -1,4 +1,4 @@
-export const ALLERGEN_TRANSLATIONS_IT: Record<string, string> = {
+const ALLERGEN_TRANSLATIONS_IT: Record<string, string> = {
   gluten: 'Glutine',
   glutine: 'Glutine',
   wheat: 'Frumento (grano)',
@@ -80,11 +80,42 @@ export const ALLERGEN_TRANSLATIONS_IT: Record<string, string> = {
   mollusques: 'Molluschi',
 };
 
+export function cleanDisplayLabel(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\b[a-z]{2}:/gi, '')
+    .replace(/_{1,2}([^_]+)_{1,2}/g, '$1')
+    .replace(/_/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function formatIngredientsText(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\b[a-z]{2}:/gi, '')
+    .replace(/_{1,2}([^_]+)_{1,2}/g, '$1')
+    .replace(/_/g, ' ')
+    .replace(/\*{1,2}([^*]+)\*{1,2}/g, '$1')
+    .replace(/\*/g, '')
+    .replace(/\s+,/g, ',')
+    .replace(/,([^\s0-9])/g, ', $1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function translateAllergensToItalian(raw: string[] | string | undefined): string[] {
   if (!raw) return [];
   const items = Array.isArray(raw) ? raw : raw.split(',');
   const translated = items
-    .map((item) => item.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim())
+    .map((item) =>
+      item
+        .trim()
+        .replace(/^[a-z]{2}:/i, '')
+        .replace(/[-_*]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+    )
     .filter((item) => Boolean(item) && item.toLowerCase() !== 'none')
     .map((item) => {
       const key = item.toLowerCase();
@@ -98,39 +129,16 @@ export function cleanAdditiveList(raw: string[] | string | undefined): string[] 
   if (!raw) return [];
   const items = Array.isArray(raw) ? raw : raw.split(',');
   const cleaned = items
-    .map((item) => item.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim().toUpperCase())
+    .map((item) =>
+      item
+        .trim()
+        .replace(/^[a-z]{2}:/i, '')
+        .replace(/[-_*]+/g, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .toUpperCase()
+    )
     .filter(Boolean);
 
   return Array.from(new Set(cleaned));
-}
-
-export function formatIngredientsText(raw: string | undefined | null): string {
-  if (!raw) return '';
-
-  let text = raw
-    // Rimuove i marcatori Open Food Facts attorno agli allergeni (es. _grano_ -> grano)
-    .replace(/_([^_]+)_/g, '$1')
-    .replace(/_/g, '')
-    // Converte doppi apostrofi tipografici grezzi (es. ''0'' -> "0")
-    .replace(/''/g, '"')
-    // Normalizza spazi multipli e a capo
-    .replace(/\s+/g, ' ')
-    // Rimuove spazi prima di punteggiatura (es. "addesante :" -> "addesante:")
-    .replace(/\s+([,:;.])/g, '$1')
-    // Assicura uno spazio dopo i due punti o la virgola quando manca
-    .replace(/([,:;])([^\s\d)"'])/g, '$1 $2')
-    // Rimuove eventuali virgole o punti e virgola residui a fine frase
-    .replace(/[,;:\s]+$/, '')
-    .trim();
-
-  if (!text) return '';
-
-  // Prima lettera maiuscola
-  text = text.charAt(0).toUpperCase() + text.slice(1);
-
-  if (!/[.!?]$/.test(text)) {
-    text += '.';
-  }
-
-  return text;
 }

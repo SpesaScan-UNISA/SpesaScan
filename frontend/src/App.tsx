@@ -4,6 +4,7 @@ import { useIsAuthenticated, useMsal } from '@azure/msal-react';
 import { LabelOcrScanner } from './components/LabelOcrScanner';
 import { IngredientsAnalyzer } from './components/IngredientsAnalyzer';
 import { UserProfilePanel } from './components/UserProfilePanel';
+import { cleanAdditiveList, formatIngredientsText, translateAllergensToItalian } from './utils/productTextUtils';
 import { ProductComparisonPanel } from './components/ProductComparisonPanel';
 import { isEntraConfigured, loginRequest } from './config/msalConfig';
 import { decodeBarcodeFromImage } from './services/barcodeImageService';
@@ -52,88 +53,6 @@ const SAMPLE_BARCODES = [
   { label: 'Coca-Cola', code: '5449000000996' },
 ];
 
-const ALLERGEN_TRANSLATIONS_IT: Record<string, string> = {
-  gluten: 'Glutine',
-  glutine: 'Glutine',
-  wheat: 'Frumento (grano)',
-  ble: 'Frumento (grano)',
-  'blé': 'Frumento (grano)',
-  rye: 'Segale',
-  seigle: 'Segale',
-  barley: 'Orzo',
-  orge: 'Orzo',
-  oats: 'Avena',
-  avoine: 'Avena',
-  spelt: 'Farro',
-  'épeautre': 'Farro',
-  kamut: 'Grano khorasan (Kamut)',
-  crustaceans: 'Crostacei',
-  crustacean: 'Crostacei',
-  'crustacés': 'Crostacei',
-  eggs: 'Uova',
-  egg: 'Uova',
-  'œufs': 'Uova',
-  oeufs: 'Uova',
-  fish: 'Pesce',
-  fishes: 'Pesce',
-  poisson: 'Pesce',
-  poissons: 'Pesce',
-  peanuts: 'Arachidi',
-  peanut: 'Arachidi',
-  arachides: 'Arachidi',
-  arachide: 'Arachidi',
-  soybeans: 'Soia',
-  soybean: 'Soia',
-  soy: 'Soia',
-  soya: 'Soia',
-  soja: 'Soia',
-  milk: 'Latte',
-  lait: 'Latte',
-  lactose: 'Lattosio',
-  nuts: 'Frutta a guscio',
-  'tree nuts': 'Frutta a guscio',
-  'fruits à coque': 'Frutta a guscio',
-  almonds: 'Mandorle',
-  almond: 'Mandorle',
-  amandes: 'Mandorle',
-  hazelnuts: 'Nocciole',
-  hazelnut: 'Nocciole',
-  noisettes: 'Nocciole',
-  walnuts: 'Noci',
-  walnut: 'Noci',
-  noix: 'Noci',
-  cashews: 'Anacardi',
-  cashew: 'Anacardi',
-  'noix de cajou': 'Anacardi',
-  'pecan nuts': 'Noci di pecan',
-  pecans: 'Noci di pecan',
-  'noix de pécan': 'Noci di pecan',
-  'brazil nuts': 'Noci del Brasile',
-  'noix du brésil': 'Noci del Brasile',
-  'pistachio nuts': 'Pistacchi',
-  pistachios: 'Pistacchi',
-  pistache: 'Pistacchi',
-  'macadamia nuts': 'Noci di macadamia',
-  'noix de macadamia': 'Noci di macadamia',
-  celery: 'Sedano',
-  'céleri': 'Sedano',
-  mustard: 'Senape',
-  moutarde: 'Senape',
-  'sesame seeds': 'Semi di sesamo',
-  sesame: 'Semi di sesamo',
-  'graines de sésame': 'Semi di sesamo',
-  'sulphur dioxide and sulphites': 'Anidride solforosa e solfiti',
-  'sulfur dioxide and sulfites': 'Anidride solforosa e solfiti',
-  sulphites: 'Solfiti',
-  sulfites: 'Solfiti',
-  'anhydride sulfureux et sulfites': 'Anidride solforosa e solfiti',
-  lupin: 'Lupini',
-  lupins: 'Lupini',
-  molluscs: 'Molluschi',
-  mollusks: 'Molluschi',
-  mollusques: 'Molluschi',
-};
-
 function getNutriscoreTone(grade: string): 'success' | 'warning' | 'danger' | 'info' {
   const normalized = grade.toUpperCase();
   if (normalized === 'A' || normalized === 'B') return 'success';
@@ -148,30 +67,6 @@ function getNovaTone(nova: number | string): 'success' | 'warning' | 'danger' | 
   if (num === 3) return 'warning';
   if (num === 4) return 'danger';
   return 'info';
-}
-
-function translateAllergensToItalian(raw: string[] | string | undefined): string[] {
-  if (!raw) return [];
-  const items = Array.isArray(raw) ? raw : raw.split(',');
-  const translated = items
-    .map((item) => item.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim())
-    .filter((item) => Boolean(item) && item.toLowerCase() !== 'none')
-    .map((item) => {
-      const key = item.toLowerCase();
-      return ALLERGEN_TRANSLATIONS_IT[key] ?? item.charAt(0).toUpperCase() + item.slice(1);
-    });
-
-  return Array.from(new Set(translated));
-}
-
-function cleanAdditiveList(raw: string[] | string | undefined): string[] {
-  if (!raw) return [];
-  const items = Array.isArray(raw) ? raw : raw.split(',');
-  const cleaned = items
-    .map((item) => item.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim().toUpperCase())
-    .filter(Boolean);
-
-  return Array.from(new Set(cleaned));
 }
 
 export default function App() {
@@ -317,7 +212,7 @@ export default function App() {
         const evalResult = evaluateProductCompatibility(
           {
             ingredientsText:
-              translatedIngredientsText || product.ingredientsText || product.ingredients_text || '',
+              translatedIngredientsText || formatIngredientsText(product.ingredientsText || product.ingredients_text) || '',
             allergens: translateAllergensToItalian(product.allergens),
             additives: cleanAdditiveList(product.additives),
           },

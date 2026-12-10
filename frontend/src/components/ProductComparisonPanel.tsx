@@ -8,6 +8,11 @@ import {
   type ScanHistoryItem,
   type UserDietaryProfile,
 } from '../services/userDataService';
+import {
+  cleanAdditiveList,
+  formatIngredientsText,
+  translateAllergensToItalian,
+} from '../utils/productTextUtils';
 
 interface ProductComparisonPanelProps {
   isAuthenticated: boolean;
@@ -45,7 +50,7 @@ function formatStatusLabel(status: CompatibilityStatus): string {
   if (status === 'compatible') return 'Compatibile con il profilo';
   if (status === 'warning') return 'Attenzione agli additivi/ingredienti';
   if (status === 'incompatible') return 'Non compatibile con il profilo';
-  return 'Profilo non configurato / Dati parziali';
+  return 'Nessun profilo alimentare impostato';
 }
 
 function getStatusBadgeClass(status: CompatibilityStatus): string {
@@ -59,6 +64,39 @@ function formatSourceLabel(source: ScanHistoryItem['source']): string {
   if (source === 'barcode') return 'Codice a barre';
   if (source === 'ocr') return 'Foto etichetta OCR';
   return 'Inserimento manuale';
+}
+
+function getDropdownBadge(
+  item: ScanHistoryItem,
+  userProfile: UserDietaryProfile | null
+): { label: string; className: string } {
+  const translatedAllergens = translateAllergensToItalian(item.allergensDetected);
+  const status: CompatibilityStatus = userProfile
+    ? evaluateProductCompatibility(
+        {
+          ingredientsText: item.ingredientsText || '',
+          allergens: translatedAllergens,
+          additives: item.additivesDetected || [],
+        },
+        userProfile
+      ).status
+    : item.compatibilityStatus;
+
+  if (status === 'compatible') {
+    return { label: 'Compatibile', className: 'tag-badge success' };
+  }
+  if (status === 'warning') {
+    return { label: 'Attenzione', className: 'tag-badge warning' };
+  }
+  if (status === 'incompatible') {
+    return { label: 'Non adatto', className: 'tag-badge danger' };
+  }
+
+  const count = translatedAllergens.length;
+  return {
+    label: count === 0 ? '0 allergeni' : count === 1 ? '1 allergene' : `${count} allergeni`,
+    className: count === 0 ? 'tag-badge safe' : 'tag-badge neutral',
+  };
 }
 
 function ProductSlotSelector({
@@ -147,33 +185,9 @@ function ProductSlotSelector({
 
       const productName: string = prod.name || prod.product_name || `Prodotto ${cleanCode}`;
       const brand: string | undefined = prod.brand || prod.brands || undefined;
-      const ingredientsText: string = prod.ingredientsText || prod.ingredients_text || '';
-      const rawAllergens: string[] = Array.isArray(prod.allergens)
-        ? prod.allergens
-        : typeof prod.allergens === 'string'
-        ? prod.allergens.split(',')
-        : [];
-      const rawAdditives: string[] = Array.isArray(prod.additives)
-        ? prod.additives
-        : typeof prod.additives === 'string'
-        ? prod.additives.split(',')
-        : [];
-
-      const allergensDetected = Array.from(
-        new Set(
-          rawAllergens
-            .map((a) => a.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim())
-            .filter((a) => Boolean(a) && a.toLowerCase() !== 'none')
-        )
-      );
-
-      const additivesDetected = Array.from(
-        new Set(
-          rawAdditives
-            .map((a) => a.trim().replace(/^[a-z]{2}:/i, '').replace(/[-_]+/g, ' ').trim().toUpperCase())
-            .filter(Boolean)
-        )
-      );
+      const ingredientsText = formatIngredientsText(prod.ingredientsText || prod.ingredients_text);
+      const allergensDetected = translateAllergensToItalian(prod.allergens);
+      const additivesDetected = cleanAdditiveList(prod.additives);
 
       const evalResult = evaluateProductCompatibility(
         {
@@ -242,8 +256,10 @@ function ProductSlotSelector({
     try {
       const ocrResult = await analyzeLabelImage(file, setBusyMessage);
       const extracted = ocrResult.extracted;
-      const ingredientsText = (extracted?.ingredientsText || ocrResult.rawText || '').trim();
-      const allergensDetected = extracted?.allergens || [];
+      const ingredientsText = formatIngredientsText(
+        extracted?.ingredientsText || ocrResult.rawText || ''
+      );
+      const allergensDetected = translateAllergensToItalian(extracted?.allergens || []);
       const productName =
         extracted?.productName?.trim() ||
         `Etichetta OCR (${new Date().toLocaleDateString('it-IT')})`;
@@ -458,6 +474,7 @@ function ProductSlotSelector({
             <ul className="compare-dropdown-list">
               {availableProducts.map((item) => {
                 const isSelected = selectedProduct?.id === item.id;
+                const badge = getDropdownBadge(item, userProfile);
                 return (
                   <li key={item.id}>
                     <button
@@ -477,15 +494,7 @@ function ProductSlotSelector({
                           {item.barcode ? ` • EAN: ${item.barcode}` : ''}
                         </span>
                       </span>
-                      <span className={getStatusBadgeClass(item.compatibilityStatus)}>
-                        {item.compatibilityStatus === 'compatible'
-                          ? 'OK'
-                          : item.compatibilityStatus === 'warning'
-                          ? 'Attenzione'
-                          : item.compatibilityStatus === 'incompatible'
-                          ? 'No'
-                          : 'N/D'}
-                      </span>
+                      <span className={badge.className}>{badge.label}</span>
                     </button>
                   </li>
                 );
@@ -553,13 +562,33 @@ export function ProductComparisonPanel({
     [availableProducts, selectedRightId]
   );
 
+  const leftAllergens = useMemo(
+    () => (leftProduct ? translateAllergensToItalian(leftProduct.allergensDetected) : []),
+    [leftProduct]
+  );
+
+  const rightAllergens = useMemo(
+    () => (rightProduct ? translateAllergensToItalian(rightProduct.allergensDetected) : []),
+    [rightProduct]
+  );
+
+  const leftCleanIngredients = useMemo(
+    () => (leftProduct ? formatIngredientsText(leftProduct.ingredientsText) : ''),
+    [leftProduct]
+  );
+
+  const rightCleanIngredients = useMemo(
+    () => (rightProduct ? formatIngredientsText(rightProduct.ingredientsText) : ''),
+    [rightProduct]
+  );
+
   const leftEvaluation = useMemo(() => {
     if (!leftProduct) return null;
     if (userProfile) {
       return evaluateProductCompatibility(
         {
-          ingredientsText: leftProduct.ingredientsText || '',
-          allergens: leftProduct.allergensDetected || [],
+          ingredientsText: leftCleanIngredients,
+          allergens: leftAllergens,
           additives: leftProduct.additivesDetected || [],
         },
         userProfile
@@ -569,15 +598,15 @@ export function ProductComparisonPanel({
       status: leftProduct.compatibilityStatus,
       reasons: leftProduct.compatibilityReasons || [],
     };
-  }, [leftProduct, userProfile]);
+  }, [leftProduct, userProfile, leftCleanIngredients, leftAllergens]);
 
   const rightEvaluation = useMemo(() => {
     if (!rightProduct) return null;
     if (userProfile) {
       return evaluateProductCompatibility(
         {
-          ingredientsText: rightProduct.ingredientsText || '',
-          allergens: rightProduct.allergensDetected || [],
+          ingredientsText: rightCleanIngredients,
+          allergens: rightAllergens,
           additives: rightProduct.additivesDetected || [],
         },
         userProfile
@@ -587,13 +616,13 @@ export function ProductComparisonPanel({
       status: rightProduct.compatibilityStatus,
       reasons: rightProduct.compatibilityReasons || [],
     };
-  }, [rightProduct, userProfile]);
+  }, [rightProduct, userProfile, rightCleanIngredients, rightAllergens]);
 
   const comparisonSummary = useMemo(() => {
     if (!leftProduct || !rightProduct) return null;
 
-    const leftAllergensCount = leftProduct.allergensDetected?.length || 0;
-    const rightAllergensCount = rightProduct.allergensDetected?.length || 0;
+    const leftAllergensCount = leftAllergens.length;
+    const rightAllergensCount = rightAllergens.length;
     const leftAdditivesCount = leftProduct.additivesDetected?.length || 0;
     const rightAdditivesCount = rightProduct.additivesDetected?.length || 0;
 
@@ -644,7 +673,7 @@ export function ProductComparisonPanel({
     }
 
     return highlights;
-  }, [leftProduct, rightProduct, leftEvaluation, rightEvaluation]);
+  }, [leftProduct, rightProduct, leftAllergens, rightAllergens, leftEvaluation, rightEvaluation]);
 
   return (
     <>
@@ -724,9 +753,21 @@ export function ProductComparisonPanel({
       {(leftProduct || rightProduct) && (
         <section className="compare-grid">
           {[
-            { slot: 'Prodotto A', product: leftProduct, evaluation: leftEvaluation },
-            { slot: 'Prodotto B', product: rightProduct, evaluation: rightEvaluation },
-          ].map(({ slot, product, evaluation }) => (
+            {
+              slot: 'Prodotto A',
+              product: leftProduct,
+              allergens: leftAllergens,
+              cleanIngredients: leftCleanIngredients,
+              evaluation: leftEvaluation,
+            },
+            {
+              slot: 'Prodotto B',
+              product: rightProduct,
+              allergens: rightAllergens,
+              cleanIngredients: rightCleanIngredients,
+              evaluation: rightEvaluation,
+            },
+          ].map(({ slot, product, allergens, cleanIngredients, evaluation }) => (
             <article key={slot} className="card compare-card">
               <div className="meta-top">
                 <span className="barcode-tag">{slot}</span>
@@ -759,10 +800,10 @@ export function ProductComparisonPanel({
 
                   <div className="details-grid section-divider">
                     <div className="detail-section">
-                      <h4>Allergeni rilevati ({product.allergensDetected?.length || 0})</h4>
+                      <h4>Allergeni rilevati ({allergens.length})</h4>
                       <div className="badge-list">
-                        {product.allergensDetected && product.allergensDetected.length > 0 ? (
-                          product.allergensDetected.map((allergen) => (
+                        {allergens.length > 0 ? (
+                          allergens.map((allergen) => (
                             <span key={allergen} className="tag-badge allergen">
                               {allergen}
                             </span>
@@ -791,7 +832,7 @@ export function ProductComparisonPanel({
                     <div className="detail-section">
                       <h4>Ingredienti</h4>
                       <p className="ingredients-text">
-                        {product.ingredientsText ||
+                        {cleanIngredients ||
                           'Elenco ingredienti non disponibile per questo prodotto.'}
                       </p>
                     </div>

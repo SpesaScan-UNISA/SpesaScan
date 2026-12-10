@@ -416,7 +416,27 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="mode-tabs" aria-label="Funzionalità SpesaScan">
+          <div className="auth-bar">
+            {isAuthenticated && activeAccount ? (
+              <>
+                <span className="user-pill" title={activeAccount.username}>
+                  {activeAccount.name || activeAccount.username}
+                </span>
+                <button type="button" className="btn btn-secondary" onClick={handleLogout}>
+                  Esci
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-primary" onClick={handleLogin}>
+                Accedi con Microsoft
+              </button>
+            )}
+        </div>
+        </div>
+
+        <div className="subnav-bar">
+          <div className="subnav-inner">
+            <nav className="mode-tabs" aria-label="Funzionalità SpesaScan">
           <button
             type="button"
             className={`mode-tab${activeMode === 'barcode' ? ' active' : ''}`}
@@ -446,22 +466,6 @@ export default function App() {
             Confronto prodotti
           </button>
         </nav>
-
-          <div className="auth-bar">
-            {isAuthenticated && activeAccount ? (
-              <>
-                <span className="user-pill" title={activeAccount.username}>
-                  {activeAccount.name || activeAccount.username}
-                </span>
-                <button type="button" className="btn btn-secondary" onClick={handleLogout}>
-                  Esci
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn btn-primary" onClick={handleLogin}>
-                Accedi con Microsoft
-              </button>
-            )}
           </div>
         </div>
       </header>

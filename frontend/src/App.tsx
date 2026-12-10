@@ -212,7 +212,7 @@ export default function App() {
         const evalResult = evaluateProductCompatibility(
           {
             ingredientsText:
-              translatedIngredientsText || formatIngredientsText(product.ingredientsText || product.ingredients_text) || '',
+              translatedIngredientsText || formatIngredientsText(formatIngredientsText(product.ingredientsText || product.ingredients_text)) || '',
             allergens: translateAllergensToItalian(product.allergens),
             additives: cleanAdditiveList(product.additives),
           },

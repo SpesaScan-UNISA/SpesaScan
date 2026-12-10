@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { analyzeLabelImage, type OcrJobResult } from "../services/ocrService";
 import {
   createScanHistoryItem,
@@ -19,6 +19,14 @@ interface LabelOcrScannerProps {
   acquireIdToken?: () => Promise<string | null>;
   onScanSaved?: () => void;
 }
+
+const APIM_BASE_URL = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
+  "https://apim-spesascan-a.azure-api.net/spesascan"
+).replace(/\/+$/, "");
+
+const APIM_SUBSCRIPTION_KEY =
+  (import.meta.env.VITE_APIM_SUBSCRIPTION_KEY as string | undefined)?.trim() || "";
 
 function getCompatibilityAlertClass(status: CompatibilityEvaluation["status"]): string {
   if (status === "compatible") return "alert success section-divider";
@@ -47,15 +55,43 @@ export function LabelOcrScanner({
   const [compatibility, setCompatibility] = useState<CompatibilityEvaluation | null>(null);
   const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
 
+  const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(null);
+  const [offImageFailed, setOffImageFailed] = useState(false);
+
+  const [translating, setTranslating] = useState(false);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const [manualTranslatedText, setManualTranslatedText] = useState<string | null>(null);
+  const [manualDetectedLang, setManualDetectedLang] = useState<string | null>(null);
+  const [showOriginalText, setShowOriginalText] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (uploadedPreviewUrl) {
+        URL.revokeObjectURL(uploadedPreviewUrl);
+      }
+    };
+  }, [uploadedPreviewUrl]);
+
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    const nextPreview = URL.createObjectURL(file);
+    setUploadedPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return nextPreview;
+    });
 
     setLoading(true);
     setError(null);
     setResult(null);
     setCompatibility(null);
     setSavedToHistoryBanner(false);
+    setOffImageFailed(false);
+    setTranslationError(null);
+    setManualTranslatedText(null);
+    setManualDetectedLang(null);
+    setShowOriginalText(false);
 
     try {
       const ocrResult = await analyzeLabelImage(file, setStatusMessage);
@@ -113,14 +149,91 @@ export function LabelOcrScanner({
     }
   };
 
+  const handleManualTranslate = async () => {
+    if (!result) return;
+    const sourceText = (
+      result.originalRawText ||
+      result.extracted?.ingredientsText ||
+      result.rawText ||
+      ""
+    ).trim();
+    if (!sourceText) return;
+
+    setTranslating(true);
+    setTranslationError(null);
+
+    try {
+      const response = await fetch(`${APIM_BASE_URL}/translate`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(APIM_SUBSCRIPTION_KEY
+            ? { "Ocp-Apim-Subscription-Key": APIM_SUBSCRIPTION_KEY }
+            : {}),
+        },
+        body: JSON.stringify({ text: sourceText, to: "it" }),
+      });
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(
+          errData.error || `Errore Azure AI Translator (HTTP ${response.status})`
+        );
+      }
+
+      const data = (await response.json()) as {
+        detectedLanguage?: string;
+        translatedText?: string;
+      };
+
+      const translated = (data.translatedText || sourceText).trim();
+      setManualTranslatedText(translated);
+      setManualDetectedLang(data.detectedLanguage || result.detectedLanguage || "auto");
+      setShowOriginalText(false);
+
+      const updatedEval = evaluateProductCompatibility(
+        {
+          ingredientsText: translated,
+          allergens: result.extracted?.allergens || [],
+          additives: [],
+        },
+        userProfile
+      );
+      setCompatibility(updatedEval);
+    } catch (err) {
+      setTranslationError(
+        err instanceof Error ? err.message : "Impossibile tradurre il testo con Azure AI."
+      );
+    } finally {
+      setTranslating(false);
+    }
+  };
+
   const extracted = result?.extracted;
   const nutritionEntries = Object.entries(extracted?.nutritionFacts || {});
-  const resolvedIngredients = (
+
+  const baseItalianIngredients = (
+    manualTranslatedText ||
     extracted?.ingredientsText ||
     result?.rawText ||
     ""
   ).trim();
-  const productPhotoUrl = extracted?.productImageUrl || null;
+
+  const displayedIngredients =
+    showOriginalText && result?.originalRawText
+      ? result.originalRawText
+      : baseItalianIngredients;
+
+  const isTranslatedActive = Boolean(result?.isTranslated || manualTranslatedText);
+  const effectiveDetectedLang = (
+    manualDetectedLang ||
+    result?.detectedLanguage ||
+    ""
+  ).toUpperCase();
+
+  const offImageUrl = extracted?.productImageUrl || null;
+  const useOffImage = Boolean(offImageUrl && !offImageFailed);
+  const activePhotoUrl = useOffImage ? offImageUrl : uploadedPreviewUrl;
 
   return (
     <>
@@ -130,8 +243,8 @@ export function LabelOcrScanner({
           <h2 className="card-title">Analisi Etichetta da Foto (OCR)</h2>
           <p className="card-subtitle">
             Non trovi il codice a barre? Scatta o carica una foto degli ingredienti e della tabella
-            nutrizionale: il testo viene estratto, tradotto automaticamente in italiano se necessario
-            e analizzato con Azure AI.
+            nutrizionale: il testo viene estratto, tradotto in italiano con Azure AI Translator e
+            analizzato automaticamente.
           </p>
         </div>
 
@@ -187,7 +300,7 @@ export function LabelOcrScanner({
             <div>
               <span className="alert-title">Elaborazione immagine in corso</span>
               <p className="alert-body">
-                {statusMessage || "Caricamento e lettura etichetta tramite Azure AI..."}
+                {statusMessage || "Caricamento, lettura OCR e traduzione tramite Azure AI..."}
               </p>
             </div>
           </div>
@@ -221,12 +334,18 @@ export function LabelOcrScanner({
         {!loading && result && (
           <div className="section-divider">
             <div className="result-header">
-              {productPhotoUrl && (
+              {activePhotoUrl && (
                 <div className="product-img-frame">
                   <img
-                    src={productPhotoUrl}
-                    alt={extracted?.productName || "Confezione prodotto"}
+                    src={activePhotoUrl}
+                    alt={extracted?.productName || "Foto prodotto"}
                     className="product-img"
+                    referrerPolicy="no-referrer"
+                    onError={() => {
+                      if (useOffImage) {
+                        setOffImageFailed(true);
+                      }
+                    }}
                   />
                 </div>
               )}
@@ -237,12 +356,12 @@ export function LabelOcrScanner({
                   {extracted?.matchedBarcode && (
                     <span className="barcode-tag">EAN: {extracted.matchedBarcode}</span>
                   )}
-                  {productPhotoUrl && (
-                    <span className="source-tag">Foto da Open Food Facts</span>
-                  )}
-                  {result.isTranslated && result.detectedLanguage && (
+                  <span className="source-tag">
+                    {useOffImage ? "Foto da Open Food Facts" : "Foto etichetta caricata"}
+                  </span>
+                  {isTranslatedActive && effectiveDetectedLang && (
                     <span className="tag-badge info">
-                      Tradotto automaticamente ({result.detectedLanguage.toUpperCase()} &rarr; IT)
+                      Azure AI Translator ({effectiveDetectedLang} &rarr; IT)
                     </span>
                   )}
                   {savedToHistoryBanner && (
@@ -253,6 +372,38 @@ export function LabelOcrScanner({
                 {extracted?.productName && <h3>{extracted.productName}</h3>}
                 {extracted?.matchedBrand && (
                   <p className="brand-name">{extracted.matchedBrand}</p>
+                )}
+
+                <div className="action-row" style={{ marginTop: "0.65rem" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleManualTranslate}
+                    disabled={translating || !baseItalianIngredients}
+                  >
+                    {translating
+                      ? "Traduzione Azure AI in corso..."
+                      : isTranslatedActive
+                      ? "Ritraduci in italiano (Azure AI)"
+                      : "Traduci in italiano (Azure AI)"}
+                  </button>
+
+                  {result.originalRawText &&
+                    result.originalRawText !== baseItalianIngredients && (
+                      <button
+                        type="button"
+                        className="btn btn-tertiary"
+                        onClick={() => setShowOriginalText((prev) => !prev)}
+                      >
+                        {showOriginalText ? "Mostra testo in italiano" : "Mostra testo originale"}
+                      </button>
+                    )}
+                </div>
+
+                {translationError && (
+                  <p className="action-hint" style={{ color: "#D9534F", marginTop: "0.4rem" }}>
+                    {translationError}
+                  </p>
                 )}
 
                 {compatibility && compatibility.reasons.length > 0 && (
@@ -285,9 +436,13 @@ export function LabelOcrScanner({
               </div>
 
               <div className="detail-section">
-                <h4>Ingredienti estratti</h4>
+                <h4>
+                  {showOriginalText
+                    ? "Testo originale estratto dall'etichetta"
+                    : "Ingredienti e testo estratto (IT)"}
+                </h4>
                 <p className="ingredients-text">
-                  {resolvedIngredients ||
+                  {displayedIngredients ||
                     "Nessun testo ingredienti leggibile rilevato dall'immagine."}
                 </p>
               </div>
@@ -312,7 +467,7 @@ export function LabelOcrScanner({
       {!loading && result && (
         <IngredientsAnalyzer
           initialProductName={extracted?.productName || "Prodotto da etichetta OCR"}
-          initialIngredientsText={resolvedIngredients}
+          initialIngredientsText={baseItalianIngredients}
           autoAnalyze={true}
         />
       )}

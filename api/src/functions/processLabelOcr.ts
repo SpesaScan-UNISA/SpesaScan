@@ -12,7 +12,7 @@ interface ExtractedLabelData {
   matchedBarcode?: string | null;
 }
 
-interface OffSearchProduct {
+interface OffProductItem {
   code?: string;
   product_name?: string;
   brands?: string;
@@ -49,17 +49,37 @@ const COMMON_ALLERGENS = [
 ];
 
 const GENERIC_HEADER_REGEX =
-  /^(ingredienti|ingredients|valori nutrizionali|dichiarazione nutrizionale|informazioni nutrizionali|da consumarsi|peso netto|conservare|prodotto da|confezionato|allergeni|\d+)/i;
+  /^(ingredienti|ingredients|valori nutrizionali|dichiarazione nutrizionale|informazioni nutrizionali|energia|grassi|carboidrati|proteine|sale|da consumarsi|peso netto|conservare|prodotto da|confezionato|allergeni|per 100|\d+)/i;
+
+const OFF_HEADERS = {
+  "User-Agent": "SpesaScan-UNISA/1.0 (https://github.com/SpesaScan-UNISA/SpesaScan)",
+};
 
 function sanitizeProductSearchTerm(raw: string): string {
   return raw
-    .replace(/\b\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|cl|l|pz)\b/gi, " ")
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|cl|l|pz|kcal|kj)\b/gi, " ")
     .replace(/[|•·*_()[\]{}:;"]/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
 
+async function isReachableImageUrl(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, {
+      method: "HEAD",
+      headers: OFF_HEADERS,
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return false;
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    return contentType.startsWith("image/");
+  } catch {
+    return false;
+  }
+}
+
 async function lookupProductPhotoOnOpenFoodFacts(
+  rawText: string,
   productName: string | null,
   lines: string[]
 ): Promise<{
@@ -67,16 +87,57 @@ async function lookupProductPhotoOnOpenFoodFacts(
   matchedBrand: string | null;
   matchedBarcode: string | null;
 }> {
+  // 1. Ricerca diretta se nell'etichetta OCR compare un codice EAN-13 o EAN-8
+  const eanMatches = Array.from(new Set(rawText.match(/\b(?:\d{13}|\d{8})\b/g) || [])).slice(0, 2);
+  for (const ean of eanMatches) {
+    try {
+      const byCodeRes = await fetch(
+        `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(ean)}.json`,
+        {
+          headers: OFF_HEADERS,
+          signal: AbortSignal.timeout(4500),
+        }
+      );
+      if (!byCodeRes.ok) continue;
+      const byCodeData = (await byCodeRes.json()) as {
+        status?: number;
+        product?: OffProductItem;
+      };
+      const prod = byCodeData.product;
+      const rawImg = (prod?.image_front_url || prod?.image_url || "").trim();
+      if (byCodeData.status === 1 && rawImg) {
+        const secureImg = rawImg.replace(/^http:\/\//i, "https://");
+        if (await isReachableImageUrl(secureImg)) {
+          const brand = (prod?.brands || "").split(",")[0]?.trim() || null;
+          return {
+            productImageUrl: secureImg,
+            matchedBrand: brand,
+            matchedBarcode: ean,
+          };
+        }
+      }
+    } catch {
+      // Prosegui con la ricerca testuale
+    }
+  }
+
+  // 2. Ricerca testuale per nome prodotto estratto
   const rawCandidates = [
     productName || "",
-    ...lines.slice(0, 4).filter((line) => !GENERIC_HEADER_REGEX.test(line.trim())),
+    ...lines.slice(0, 5).filter((line) => !GENERIC_HEADER_REGEX.test(line.trim())),
   ];
 
   const candidates = Array.from(
     new Set(
       rawCandidates
         .map(sanitizeProductSearchTerm)
-        .filter((term) => term.length >= 3 && term.length <= 70 && !GENERIC_HEADER_REGEX.test(term))
+        .filter(
+          (term) =>
+            term.length >= 3 &&
+            term.length <= 60 &&
+            !GENERIC_HEADER_REGEX.test(term) &&
+            (term.match(/,/g) || []).length <= 1
+        )
     )
   ).slice(0, 2);
 
@@ -87,34 +148,30 @@ async function lookupProductPhotoOnOpenFoodFacts(
       )}&search_simple=1&action=process&json=1&page_size=5&fields=code,product_name,brands,image_front_url,image_url`;
 
       const res = await fetch(searchUrl, {
-        headers: {
-          "User-Agent": "SpesaScan-UNISA/1.0 (https://github.com/SpesaScan-UNISA/SpesaScan)",
-        },
-        signal: AbortSignal.timeout(4000),
+        headers: OFF_HEADERS,
+        signal: AbortSignal.timeout(6500),
       });
 
       if (!res.ok) continue;
 
-      const data = (await res.json()) as { products?: OffSearchProduct[] };
+      const data = (await res.json()) as { products?: OffProductItem[] };
       const products = Array.isArray(data.products) ? data.products : [];
 
-      const matchWithImage = products.find((p) => {
-        const img = (p.image_front_url || p.image_url || "").trim();
-        return img.startsWith("http://") || img.startsWith("https://");
-      });
-
-      if (matchWithImage) {
-        const rawImg = (matchWithImage.image_front_url || matchWithImage.image_url || "").trim();
+      for (const p of products) {
+        const rawImg = (p.image_front_url || p.image_url || "").trim();
+        if (!rawImg.startsWith("http://") && !rawImg.startsWith("https://")) continue;
         const secureImg = rawImg.replace(/^http:\/\//i, "https://");
-        const brand = (matchWithImage.brands || "").split(",")[0]?.trim() || null;
-        return {
-          productImageUrl: secureImg,
-          matchedBrand: brand,
-          matchedBarcode: matchWithImage.code?.trim() || null,
-        };
+        if (await isReachableImageUrl(secureImg)) {
+          const brand = (p.brands || "").split(",")[0]?.trim() || null;
+          return {
+            productImageUrl: secureImg,
+            matchedBrand: brand,
+            matchedBarcode: p.code?.trim() || null,
+          };
+        }
       }
     } catch {
-      // Non bloccare il flusso OCR se Open Food Facts non risponde entro il timeout
+      // Non bloccare il flusso OCR se Open Food Facts non risponde
     }
   }
 
@@ -319,6 +376,7 @@ export async function processLabelOcr(
 
     const extracted = parseItalianLabelText(effectiveRawText, effectiveLines);
     const offVisualMatch = await lookupProductPhotoOnOpenFoodFacts(
+      originalRawText,
       extracted.productName,
       effectiveLines
     );

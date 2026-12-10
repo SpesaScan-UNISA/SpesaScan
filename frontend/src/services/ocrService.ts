@@ -3,6 +3,9 @@ export interface OcrExtractedData {
   ingredientsText: string | null;
   allergens: string[];
   nutritionFacts: Record<string, string>;
+  productImageUrl?: string | null;
+  matchedBrand?: string | null;
+  matchedBarcode?: string | null;
 }
 
 export interface OcrJobResult {
@@ -50,7 +53,6 @@ async function validateImageFile(file: File): Promise<"image/jpeg" | "image/png"
   }
 
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-
   const isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
   const isPng =
     header[0] === 0x89 &&
@@ -80,7 +82,6 @@ export async function analyzeLabelImage(
 
   const verifiedContentType = await validateImageFile(file);
 
-  // 1. Richiesta SAS URL temporaneo (Valet Key) tramite API Management
   onStatusChange?.("Inizializzazione caricamento sicuro...");
   const initRes = await fetch(`${APIM_BASE_URL}/ocr/upload-url`, {
     method: "POST",
@@ -98,7 +99,6 @@ export async function analyzeLabelImage(
 
   const { jobId, uploadUrl } = (await initRes.json()) as UploadUrlResponse;
 
-  // 2. Upload diretto binario su Azure Blob Storage (container privato label-uploads)
   onStatusChange?.("Caricamento foto etichetta su Azure Storage...");
   const uploadRes = await fetch(uploadUrl, {
     method: "PUT",
@@ -113,8 +113,7 @@ export async function analyzeLabelImage(
     throw new Error(`Caricamento su Blob Storage fallito (${uploadRes.status})`);
   }
 
-  // 3. Polling asincrono (Claim-Check) fino al completamento di Document Intelligence + Translator
-  onStatusChange?.("Lettura OCR e traduzione automatica in corso (Azure AI)...");
+  onStatusChange?.("Lettura OCR, traduzione e ricerca prodotto in corso...");
   for (let attempt = 0; attempt < 20; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
 

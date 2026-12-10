@@ -7,6 +7,17 @@ interface ExtractedLabelData {
   ingredientsText: string | null;
   allergens: string[];
   nutritionFacts: Record<string, string>;
+  productImageUrl?: string | null;
+  matchedBrand?: string | null;
+  matchedBarcode?: string | null;
+}
+
+interface OffSearchProduct {
+  code?: string;
+  product_name?: string;
+  brands?: string;
+  image_front_url?: string;
+  image_url?: string;
 }
 
 const COMMON_ALLERGENS = [
@@ -37,20 +48,89 @@ const COMMON_ALLERGENS = [
   "molluschi",
 ];
 
+const GENERIC_HEADER_REGEX =
+  /^(ingredienti|ingredients|valori nutrizionali|dichiarazione nutrizionale|informazioni nutrizionali|da consumarsi|peso netto|conservare|prodotto da|confezionato|allergeni|\d+)/i;
+
+function sanitizeProductSearchTerm(raw: string): string {
+  return raw
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|cl|l|pz)\b/gi, " ")
+    .replace(/[|•·*_()[\]{}:;"]/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+async function lookupProductPhotoOnOpenFoodFacts(
+  productName: string | null,
+  lines: string[]
+): Promise<{
+  productImageUrl: string | null;
+  matchedBrand: string | null;
+  matchedBarcode: string | null;
+}> {
+  const rawCandidates = [
+    productName || "",
+    ...lines.slice(0, 4).filter((line) => !GENERIC_HEADER_REGEX.test(line.trim())),
+  ];
+
+  const candidates = Array.from(
+    new Set(
+      rawCandidates
+        .map(sanitizeProductSearchTerm)
+        .filter((term) => term.length >= 3 && term.length <= 70 && !GENERIC_HEADER_REGEX.test(term))
+    )
+  ).slice(0, 2);
+
+  for (const query of candidates) {
+    try {
+      const searchUrl = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(
+        query
+      )}&search_simple=1&action=process&json=1&page_size=5&fields=code,product_name,brands,image_front_url,image_url`;
+
+      const res = await fetch(searchUrl, {
+        headers: {
+          "User-Agent": "SpesaScan-UNISA/1.0 (https://github.com/SpesaScan-UNISA/SpesaScan)",
+        },
+        signal: AbortSignal.timeout(4000),
+      });
+
+      if (!res.ok) continue;
+
+      const data = (await res.json()) as { products?: OffSearchProduct[] };
+      const products = Array.isArray(data.products) ? data.products : [];
+
+      const matchWithImage = products.find((p) => {
+        const img = (p.image_front_url || p.image_url || "").trim();
+        return img.startsWith("http://") || img.startsWith("https://");
+      });
+
+      if (matchWithImage) {
+        const rawImg = (matchWithImage.image_front_url || matchWithImage.image_url || "").trim();
+        const secureImg = rawImg.replace(/^http:\/\//i, "https://");
+        const brand = (matchWithImage.brands || "").split(",")[0]?.trim() || null;
+        return {
+          productImageUrl: secureImg,
+          matchedBrand: brand,
+          matchedBarcode: matchWithImage.code?.trim() || null,
+        };
+      }
+    } catch {
+      // Non bloccare il flusso OCR se Open Food Facts non risponde entro il timeout
+    }
+  }
+
+  return {
+    productImageUrl: null,
+    matchedBrand: null,
+    matchedBarcode: null,
+  };
+}
+
 function parseItalianLabelText(rawText: string, lines: string[]): ExtractedLabelData {
   const normalized = rawText.replace(/\r/g, "");
 
-  // 1. Nome prodotto euristico: prima riga significativa non numerica prima di "ingredienti"
   const firstMeaningfulLine =
-    lines.find(
-      (l) =>
-        l.trim().length >= 3 &&
-        !/^(ingredienti|valori nutrizionali|dichiarazione nutrizionale|da consumarsi|peso netto|\d+)/i.test(
-          l.trim()
-        )
-    ) || null;
+    lines.find((l) => l.trim().length >= 3 && !GENERIC_HEADER_REGEX.test(l.trim())) || null;
 
-  // 2. Estrazione blocco Ingredienti
   const ingredientsMatch = normalized.match(
     /(?:ingredienti|ingredients)\s*[:\-]?\s*([\s\S]*?)(?=(?:\n\s*(?:valori nutrizionali|dichiarazione nutrizionale|informazioni nutrizionali|energia|conservare|da consumarsi|prodotto da|peso netto|allergeni)\b|$))/i
   );
@@ -58,13 +138,11 @@ function parseItalianLabelText(rawText: string, lines: string[]): ExtractedLabel
     ? ingredientsMatch[1].replace(/\n+/g, " ").replace(/\s{2,}/g, " ").trim()
     : null;
 
-  // 3. Rilevamento allergeni presenti nel testo
   const lowerText = normalized.toLowerCase();
   const allergens = Array.from(
     new Set(COMMON_ALLERGENS.filter((allergen) => lowerText.includes(allergen)))
   );
 
-  // 4. Estrazione rapida valori nutrizionali (per 100g / 100ml)
   const nutritionFacts: Record<string, string> = {};
   const nutrientPatterns: Array<[string, RegExp]> = [
     ["Energia", /energia[^\n\d]*(\d+(?:[.,]\d+)?\s*kJ\s*\/?\s*\d+(?:[.,]\d+)?\s*kcal|\d+(?:[.,]\d+)?\s*kcal)/i],
@@ -145,11 +223,9 @@ export async function processLabelOcr(
       updatedAt: new Date().toISOString(),
     });
 
-    // 1. Scarica l'immagine privata da label-uploads
     const uploadsClient = blobServiceClient.getContainerClient("label-uploads");
     const imageBuffer = await uploadsClient.getBlockBlobClient(blobName).downloadToBuffer();
 
-    // 2. Invia l'immagine a Azure AI Document Intelligence (prebuilt-read)
     const baseEndpoint = diEndpoint.replace(/\/+$/, "");
     const analyzeUrl = `${baseEndpoint}/documentintelligence/documentModels/prebuilt-read:analyze?api-version=2024-11-30`;
 
@@ -172,7 +248,6 @@ export async function processLabelOcr(
       throw new Error("Missing Operation-Location header from Document Intelligence.");
     }
 
-    // 3. Polling asincrono sul risultato dell'analisi OCR
     let analyzeResult: {
       content?: string;
       pages?: Array<{ lines?: Array<{ content?: string }> }>;
@@ -217,7 +292,6 @@ export async function processLabelOcr(
         (page.lines || []).map((line) => line.content || "").filter(Boolean)
       ) || [];
 
-    // 4. Rilevamento lingua e traduzione automatica in italiano con Azure AI Translator
     let effectiveRawText = originalRawText;
     let effectiveLines = originalLines;
     let detectedLanguage = "it";
@@ -244,6 +318,13 @@ export async function processLabelOcr(
     }
 
     const extracted = parseItalianLabelText(effectiveRawText, effectiveLines);
+    const offVisualMatch = await lookupProductPhotoOnOpenFoodFacts(
+      extracted.productName,
+      effectiveLines
+    );
+    extracted.productImageUrl = offVisualMatch.productImageUrl;
+    extracted.matchedBrand = offVisualMatch.matchedBrand;
+    extracted.matchedBarcode = offVisualMatch.matchedBarcode;
 
     await saveJobState(blobServiceClient, jobId, {
       jobId,
@@ -260,7 +341,9 @@ export async function processLabelOcr(
     });
 
     context.log(
-      `OCR completed for jobId=${jobId} (lang=${detectedLanguage}, translated=${isTranslated})`
+      `OCR completed for jobId=${jobId} (lang=${detectedLanguage}, translated=${isTranslated}, photoMatched=${Boolean(
+        offVisualMatch.productImageUrl
+      )})`
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown OCR error";

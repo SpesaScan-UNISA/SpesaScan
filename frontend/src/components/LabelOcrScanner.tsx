@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useState, type ChangeEvent } from "react";
 import { analyzeLabelImage, type OcrJobResult } from "../services/ocrService";
 import {
   createScanHistoryItem,
@@ -46,25 +46,10 @@ export function LabelOcrScanner({
   const [result, setResult] = useState<OcrJobResult | null>(null);
   const [compatibility, setCompatibility] = useState<CompatibilityEvaluation | null>(null);
   const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
-    };
-  }, [previewUrl]);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-
-    const nextPreviewUrl = URL.createObjectURL(file);
-    setPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return nextPreviewUrl;
-    });
 
     setLoading(true);
     setError(null);
@@ -104,6 +89,8 @@ export function LabelOcrScanner({
             await createScanHistoryItem(idToken, {
               source: "ocr",
               productName: detectedProductName,
+              brand: extracted?.matchedBrand || undefined,
+              barcode: extracted?.matchedBarcode || undefined,
               ingredientsText: resolvedIngredients,
               allergensDetected: detectedAllergens,
               additivesDetected: [],
@@ -133,6 +120,7 @@ export function LabelOcrScanner({
     result?.rawText ||
     ""
   ).trim();
+  const productPhotoUrl = extracted?.productImageUrl || null;
 
   return (
     <>
@@ -232,27 +220,26 @@ export function LabelOcrScanner({
 
         {!loading && result && (
           <div className="section-divider">
-            <div className="product-layout">
-              {previewUrl && (
+            <div className="result-header">
+              {productPhotoUrl && (
                 <div className="product-img-frame">
-                  <a
-                    href={previewUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Apri foto etichetta a schermo intero"
-                  >
-                    <img
-                      src={previewUrl}
-                      alt={extracted?.productName || "Foto etichetta caricata"}
-                      className="product-img"
-                    />
-                  </a>
+                  <img
+                    src={productPhotoUrl}
+                    alt={extracted?.productName || "Confezione prodotto"}
+                    className="product-img"
+                  />
                 </div>
               )}
 
               <div className="result-meta">
-                <div className="chip-row">
+                <div className="meta-top">
                   <span className="tag-badge success">Scansione OCR completata</span>
+                  {extracted?.matchedBarcode && (
+                    <span className="barcode-tag">EAN: {extracted.matchedBarcode}</span>
+                  )}
+                  {productPhotoUrl && (
+                    <span className="source-tag">Foto da Open Food Facts</span>
+                  )}
                   {result.isTranslated && result.detectedLanguage && (
                     <span className="tag-badge info">
                       Tradotto automaticamente ({result.detectedLanguage.toUpperCase()} &rarr; IT)
@@ -263,10 +250,9 @@ export function LabelOcrScanner({
                   )}
                 </div>
 
-                {extracted?.productName && (
-                  <h3 style={{ marginTop: "0.65rem", marginBottom: "0.35rem" }}>
-                    {extracted.productName}
-                  </h3>
+                {extracted?.productName && <h3>{extracted.productName}</h3>}
+                {extracted?.matchedBrand && (
+                  <p className="brand-name">{extracted.matchedBrand}</p>
                 )}
 
                 {compatibility && compatibility.reasons.length > 0 && (
@@ -279,45 +265,45 @@ export function LabelOcrScanner({
                     </div>
                   </div>
                 )}
+              </div>
+            </div>
 
-                <div className="details-grid section-divider">
-                  <div className="detail-section">
-                    <h4>Allergeni rilevati ({extracted?.allergens?.length || 0})</h4>
-                    <div className="badge-list">
-                      {extracted?.allergens && extracted.allergens.length > 0 ? (
-                        extracted.allergens.map((allergen) => (
-                          <span key={allergen} className="tag-badge allergen">
-                            {allergen}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="tag-badge safe">Nessun allergene segnalato</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="detail-section">
-                    <h4>Ingredienti estratti</h4>
-                    <p className="ingredients-text">
-                      {resolvedIngredients ||
-                        "Nessun testo ingredienti leggibile rilevato dall'immagine."}
-                    </p>
-                  </div>
-
-                  {nutritionEntries.length > 0 && (
-                    <div className="detail-section">
-                      <h4>Valori nutrizionali rilevati</h4>
-                      <div className="badge-list">
-                        {nutritionEntries.map(([key, value]) => (
-                          <span key={key} className="tag-badge info">
-                            {key}: {value}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+            <div className="details-grid section-divider">
+              <div className="detail-section">
+                <h4>Allergeni rilevati ({extracted?.allergens?.length || 0})</h4>
+                <div className="badge-list">
+                  {extracted?.allergens && extracted.allergens.length > 0 ? (
+                    extracted.allergens.map((allergen) => (
+                      <span key={allergen} className="tag-badge allergen">
+                        {allergen}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="tag-badge safe">Nessun allergene segnalato</span>
                   )}
                 </div>
               </div>
+
+              <div className="detail-section">
+                <h4>Ingredienti estratti</h4>
+                <p className="ingredients-text">
+                  {resolvedIngredients ||
+                    "Nessun testo ingredienti leggibile rilevato dall'immagine."}
+                </p>
+              </div>
+
+              {nutritionEntries.length > 0 && (
+                <div className="detail-section">
+                  <h4>Valori nutrizionali rilevati</h4>
+                  <div className="badge-list">
+                    {nutritionEntries.map(([key, value]) => (
+                      <span key={key} className="tag-badge info">
+                        {key}: {value}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

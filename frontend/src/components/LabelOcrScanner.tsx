@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { analyzeLabelImage, type OcrJobResult } from "../services/ocrService";
 import {
   createScanHistoryItem,
@@ -46,10 +46,25 @@ export function LabelOcrScanner({
   const [result, setResult] = useState<OcrJobResult | null>(null);
   const [compatibility, setCompatibility] = useState<CompatibilityEvaluation | null>(null);
   const [savedToHistoryBanner, setSavedToHistoryBanner] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    const nextPreviewUrl = URL.createObjectURL(file);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return nextPreviewUrl;
+    });
 
     setLoading(true);
     setError(null);
@@ -217,70 +232,92 @@ export function LabelOcrScanner({
 
         {!loading && result && (
           <div className="section-divider">
-            <div className="chip-row">
-              <span className="tag-badge success">Scansione OCR completata</span>
-              {result.isTranslated && result.detectedLanguage && (
-                <span className="tag-badge info">
-                  Tradotto automaticamente ({result.detectedLanguage.toUpperCase()} &rarr; IT)
-                </span>
-              )}
-              {savedToHistoryBanner && (
-                <span className="tag-badge neutral">Salvato nello storico</span>
-              )}
-            </div>
-
-            {compatibility && compatibility.reasons.length > 0 && (
-              <div className={getCompatibilityAlertClass(compatibility.status)} role="status">
-                <div>
-                  <span className="alert-title">{getCompatibilityTitle(compatibility.status)}</span>
-                  <p className="alert-body">{compatibility.reasons.join(" • ")}</p>
-                </div>
-              </div>
-            )}
-
-            <div className="details-grid section-divider">
-              {extracted?.productName && (
-                <div className="detail-section">
-                  <h4>Prodotto rilevato</h4>
-                  <p className="ingredients-text">{extracted.productName}</p>
+            <div className="product-layout">
+              {previewUrl && (
+                <div className="product-img-frame">
+                  <a
+                    href={previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Apri foto etichetta a schermo intero"
+                  >
+                    <img
+                      src={previewUrl}
+                      alt={extracted?.productName || "Foto etichetta caricata"}
+                      className="product-img"
+                    />
+                  </a>
                 </div>
               )}
 
-              <div className="detail-section">
-                <h4>Allergeni rilevati ({extracted?.allergens?.length || 0})</h4>
-                <div className="badge-list">
-                  {extracted?.allergens && extracted.allergens.length > 0 ? (
-                    extracted.allergens.map((allergen) => (
-                      <span key={allergen} className="tag-badge allergen">
-                        {allergen}
+              <div className="result-meta">
+                <div className="chip-row">
+                  <span className="tag-badge success">Scansione OCR completata</span>
+                  {result.isTranslated && result.detectedLanguage && (
+                    <span className="tag-badge info">
+                      Tradotto automaticamente ({result.detectedLanguage.toUpperCase()} &rarr; IT)
+                    </span>
+                  )}
+                  {savedToHistoryBanner && (
+                    <span className="tag-badge neutral">Salvato nello storico</span>
+                  )}
+                </div>
+
+                {extracted?.productName && (
+                  <h3 style={{ marginTop: "0.65rem", marginBottom: "0.35rem" }}>
+                    {extracted.productName}
+                  </h3>
+                )}
+
+                {compatibility && compatibility.reasons.length > 0 && (
+                  <div className={getCompatibilityAlertClass(compatibility.status)} role="status">
+                    <div>
+                      <span className="alert-title">
+                        {getCompatibilityTitle(compatibility.status)}
                       </span>
-                    ))
-                  ) : (
-                    <span className="tag-badge safe">Nessun allergene segnalato</span>
+                      <p className="alert-body">{compatibility.reasons.join(" • ")}</p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="details-grid section-divider">
+                  <div className="detail-section">
+                    <h4>Allergeni rilevati ({extracted?.allergens?.length || 0})</h4>
+                    <div className="badge-list">
+                      {extracted?.allergens && extracted.allergens.length > 0 ? (
+                        extracted.allergens.map((allergen) => (
+                          <span key={allergen} className="tag-badge allergen">
+                            {allergen}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="tag-badge safe">Nessun allergene segnalato</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="detail-section">
+                    <h4>Ingredienti estratti</h4>
+                    <p className="ingredients-text">
+                      {resolvedIngredients ||
+                        "Nessun testo ingredienti leggibile rilevato dall'immagine."}
+                    </p>
+                  </div>
+
+                  {nutritionEntries.length > 0 && (
+                    <div className="detail-section">
+                      <h4>Valori nutrizionali rilevati</h4>
+                      <div className="badge-list">
+                        {nutritionEntries.map(([key, value]) => (
+                          <span key={key} className="tag-badge info">
+                            {key}: {value}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>
-
-              <div className="detail-section">
-                <h4>Ingredienti estratti</h4>
-                <p className="ingredients-text">
-                  {resolvedIngredients ||
-                    "Nessun testo ingredienti leggibile rilevato dall'immagine."}
-                </p>
-              </div>
-
-              {nutritionEntries.length > 0 && (
-                <div className="detail-section">
-                  <h4>Valori nutrizionali rilevati</h4>
-                  <div className="badge-list">
-                    {nutritionEntries.map(([key, value]) => (
-                      <span key={key} className="tag-badge info">
-                        {key}: {value}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}

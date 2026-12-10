@@ -769,11 +769,6 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-
-                <details className="raw-json">
-                  <summary>Ispeziona risposta JSON dal Gateway (debug / demo)</summary>
-                  <pre>{JSON.stringify(product, null, 2)}</pre>
-                </details>
               </section>
             )}
 

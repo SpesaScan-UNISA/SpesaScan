@@ -314,21 +314,9 @@ export function LabelOcrScanner({
               </div>
             )}
 
-            {result.rawText && (
-              <details className="raw-json">
-                <summary>Mostra testo completo estratto dall&apos;OCR</summary>
-                <pre>{result.rawText}</pre>
-              </details>
-            )}
+            
 
-            {result.isTranslated && result.originalRawText && (
-              <details className="raw-json">
-                <summary>
-                  Mostra testo originale in lingua estera ({result.detectedLanguage?.toUpperCase()})
-                </summary>
-                <pre>{result.originalRawText}</pre>
-              </details>
-            )}
+            
           </div>
         )}
       </section>

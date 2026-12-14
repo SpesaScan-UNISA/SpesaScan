@@ -9,6 +9,10 @@ import {
   type UserDietaryProfile,
 } from '../services/userDataService';
 import {
+  compareProductsWithAi,
+  type CompareProductsAiResponse,
+} from '../services/ingredientAnalysisService';
+import {
   cleanAdditiveList,
   formatIngredientsText,
   translateAllergensToItalian,
@@ -675,6 +679,67 @@ export function ProductComparisonPanel({
     return highlights;
   }, [leftProduct, rightProduct, leftAllergens, rightAllergens, leftEvaluation, rightEvaluation]);
 
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiResultState, setAiResultState] = useState<{
+    pairKey: string;
+    data: CompareProductsAiResponse;
+  } | null>(null);
+
+  const currentPairKey =
+    leftProduct && rightProduct ? `${leftProduct.id}::${rightProduct.id}` : null;
+
+  const activeAiComparison =
+    currentPairKey && aiResultState?.pairKey === currentPairKey
+      ? aiResultState.data
+      : null;
+
+  const handleGenerateAiComparison = async () => {
+    if (!leftProduct || !rightProduct || !currentPairKey) return;
+
+    setAiLoading(true);
+    setAiError(null);
+
+    try {
+      const response = await compareProductsWithAi({
+        productA: {
+          productName: leftProduct.productName,
+          brand: leftProduct.brand,
+          ingredientsText: leftCleanIngredients || leftProduct.ingredientsText || '',
+          allergens: leftAllergens,
+          additives: leftProduct.additivesDetected || [],
+          compatibilityStatus: leftEvaluation?.status || leftProduct.compatibilityStatus,
+        },
+        productB: {
+          productName: rightProduct.productName,
+          brand: rightProduct.brand,
+          ingredientsText: rightCleanIngredients || rightProduct.ingredientsText || '',
+          allergens: rightAllergens,
+          additives: rightProduct.additivesDetected || [],
+          compatibilityStatus: rightEvaluation?.status || rightProduct.compatibilityStatus,
+        },
+        userPreferences: userProfile
+          ? {
+              allergies: userProfile.allergies,
+              intolerances: userProfile.intolerances,
+              dietaryPreferences: userProfile.dietaryPreferences,
+              avoidAdditives: userProfile.avoidAdditives,
+            }
+          : undefined,
+      });
+
+      setAiResultState({ pairKey: currentPairKey, data: response });
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : 'Impossibile generare il commento comparativo AI in questo momento.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   return (
     <>
       <section className="card">
@@ -728,26 +793,116 @@ export function ProductComparisonPanel({
       </section>
 
       {leftProduct && rightProduct && comparisonSummary && (
-        <div className="alert info" role="status">
-          <span className="alert-icon" aria-hidden="true">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            </svg>
-          </span>
-          <div>
-            <span className="alert-title">Sintesi del confronto</span>
-            <p className="alert-body">{comparisonSummary.join(' ')}</p>
+        <>
+          <div className="alert info" role="status">
+            <span className="alert-icon" aria-hidden="true">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+            </span>
+            <div style={{ width: '100%' }}>
+              <span className="alert-title">Sintesi del confronto</span>
+              <p className="alert-body">{comparisonSummary.join(' ')}</p>
+              <div className="action-row" style={{ marginTop: '0.75rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleGenerateAiComparison()}
+                  disabled={aiLoading}
+                >
+                  {aiLoading
+                    ? 'Generazione commento AI in corso...'
+                    : activeAiComparison
+                      ? 'Rigenera commento comparativo AI'
+                      : 'Genera commento comparativo con AI'}
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+
+          {!aiLoading && aiError && (
+            <div className="alert error" role="alert">
+              <span className="alert-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="8" x2="12" y2="12" />
+                  <line x1="12" y1="16" x2="12.01" y2="16" />
+                </svg>
+              </span>
+              <div>
+                <span className="alert-title">Nota commento comparativo AI</span>
+                <p className="alert-body">{aiError}</p>
+              </div>
+            </div>
+          )}
+
+          {!aiLoading && activeAiComparison && (
+            <section className="card">
+              <div className="card-header">
+                <div className="meta-top">
+                  <span className="card-eyebrow">COMMENTO COMPARATIVO AI • AZURE OPENAI</span>
+                  <span
+                    className={
+                      activeAiComparison.comparison.preferredChoice === 'pareggio'
+                        ? 'tag-badge neutral'
+                        : 'tag-badge success'
+                    }
+                  >
+                    {activeAiComparison.comparison.preferredChoice === 'A'
+                      ? `Scelta consigliata: Prodotto A (${activeAiComparison.productAName})`
+                      : activeAiComparison.comparison.preferredChoice === 'B'
+                        ? `Scelta consigliata: Prodotto B (${activeAiComparison.productBName})`
+                        : 'Sostanziale parità'}
+                  </span>
+                </div>
+                <h3 className="card-title">{activeAiComparison.comparison.headline}</h3>
+                <p className="card-subtitle">
+                  {activeAiComparison.comparison.comparisonSummary}
+                </p>
+              </div>
+
+              {activeAiComparison.comparison.keyDifferences?.length > 0 && (
+                <div className="detail-section">
+                  <h4>Differenze principali rilevate</h4>
+                  <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem' }}>
+                    {activeAiComparison.comparison.keyDifferences.map((diff, idx) => (
+                      <li key={idx} style={{ marginBottom: '0.3rem' }}>
+                        {diff}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {activeAiComparison.comparison.profileNote && (
+                <div className="alert info section-divider" role="status">
+                  <div>
+                    <span className="alert-title">Compatibilità con il tuo profilo</span>
+                    <p className="alert-body">{activeAiComparison.comparison.profileNote}</p>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </>
       )}
 
       {(leftProduct || rightProduct) && (

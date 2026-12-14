@@ -6,7 +6,7 @@ SpesaScan è una web application cloud-native sviluppata per il corso di Cloud C
 
 🌐 Applicazione live: https://stspesascanb.z38.web.core.windows.net/
 
-✨ Funzionalità Principali
+ ## ✨ Funzionalità Principali
 
 Scansione Codice a Barre (EAN / UPC): inserimento manuale o lettura da foto direttamente nel browser per recuperare scheda prodotto, Nutri-Score, ingredienti, allergeni e additivi tramite Open Food Facts.
 
@@ -20,7 +20,7 @@ Profilo Alimentare & Compatibilità: autenticazione con account istituzionale Mi
 
 Confronto Affiancato Prodotti: paragone diretto tra due prodotti (recuperati dallo storico o scansionati al momento) su allergeni, additivi e compatibilità con il proprio profilo.
 
-☁️ Architettura e Servizi Microsoft Azure
+## ☁️ Architettura e Servizi Microsoft Azure
 
 Il sistema è distribuito su due sottoscrizioni Azure for Students nella region Italy North (italynorth), progettato secondo un approccio serverless e pay-per-use a costo fisso nullo:
 
@@ -50,7 +50,7 @@ Azure Cosmos DB for NoSQL (Free Tier) per memorizzare profili alimentari e stori
 
 Application Insights per il monitoraggio e la telemetria.
 
-📁 Struttura del Repository
+## 📁 Struttura del Repository
 
 SpesaScan/
 ├── frontend/          # Web app React + TypeScript + Vite
@@ -60,7 +60,7 @@ SpesaScan/
 └── .github/workflows/ # Pipeline CI/CD per il deploy automatico del frontend
 
 
-👥 Team
+## 👥 Team
 
 Gianmarco Amatruda – Pipeline acquisizione prodotti, API Management, Blob Storage, Event Grid, OCR (Document Intelligence) e Traduzione (AI Translator).
 

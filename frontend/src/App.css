@@ -1778,3 +1778,33 @@ body {
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/* Compact full-width AI comparison CTA box */
+.card.compare-ai-cta-box {
+  padding: 1rem 1.35rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.compare-ai-cta-box .btn {
+  flex-shrink: 0;
+}
+
+.compare-ai-cta-desc {
+  margin: 0;
+  flex: 1;
+  min-width: 220px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+  text-align: right;
+}
+
+@media (max-width: 680px) {
+  .compare-ai-cta-desc {
+    text-align: left;
+  }
+}

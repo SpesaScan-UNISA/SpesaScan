@@ -735,98 +735,7 @@ export function ProductComparisonPanel({
         </div>
       </section>
 
-      {leftProduct && rightProduct && (
-        <>
-          <div className="action-row" style={{ marginTop: '0.25rem', marginBottom: '1rem' }}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleGenerateAiComparison()}
-              disabled={aiLoading}
-            >
-              {aiLoading
-                ? 'Generazione commento AI in corso...'
-                : activeAiComparison
-                  ? 'Rigenera commento comparativo AI'
-                  : 'Genera commento comparativo con AI'}
-            </button>
-          </div>
-
-          {!aiLoading && aiError && (
-            <div className="alert error" role="alert">
-              <span className="alert-icon" aria-hidden="true">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="8" x2="12" y2="12" />
-                  <line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
-              </span>
-              <div>
-                <span className="alert-title">Nota commento comparativo AI</span>
-                <p className="alert-body">{aiError}</p>
-              </div>
-            </div>
-          )}
-
-          {!aiLoading && activeAiComparison && (
-            <section className="card">
-              <div className="card-header">
-                <div className="meta-top">
-                  <span className="card-eyebrow">COMMENTO COMPARATIVO AI • AZURE OPENAI</span>
-                  <span
-                    className={
-                      activeAiComparison.comparison.preferredChoice === 'pareggio'
-                        ? 'tag-badge neutral'
-                        : 'tag-badge success'
-                    }
-                  >
-                    {activeAiComparison.comparison.preferredChoice === 'A'
-                      ? `Scelta consigliata: Prodotto A (${activeAiComparison.productAName})`
-                      : activeAiComparison.comparison.preferredChoice === 'B'
-                        ? `Scelta consigliata: Prodotto B (${activeAiComparison.productBName})`
-                        : 'Sostanziale parità'}
-                  </span>
-                </div>
-                <h3 className="card-title">{activeAiComparison.comparison.headline}</h3>
-                <p className="card-subtitle">
-                  {activeAiComparison.comparison.comparisonSummary}
-                </p>
-              </div>
-
-              {activeAiComparison.comparison.keyDifferences?.length > 0 && (
-                <div className="detail-section">
-                  <h4>Differenze principali rilevate</h4>
-                  <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem' }}>
-                    {activeAiComparison.comparison.keyDifferences.map((diff, idx) => (
-                      <li key={idx} style={{ marginBottom: '0.3rem' }}>
-                        {diff}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {activeAiComparison.comparison.profileNote && (
-                <div className="alert info section-divider" role="status">
-                  <div>
-                    <span className="alert-title">Compatibilità con il tuo profilo</span>
-                    <p className="alert-body">{activeAiComparison.comparison.profileNote}</p>
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
-        </>
-      )}
+      
 
       {(leftProduct || rightProduct) && (
         <section className="compare-grid">
@@ -920,6 +829,102 @@ export function ProductComparisonPanel({
             </article>
           ))}
         </section>
+      )}
+
+      {leftProduct && rightProduct && (
+        <>
+          <section className="card compare-ai-cta-box">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleGenerateAiComparison()}
+              disabled={aiLoading}
+            >
+              {aiLoading
+                ? 'Generazione commento AI in corso...'
+                : activeAiComparison
+                  ? 'Rigenera commento comparativo AI'
+                  : 'Genera commento comparativo con AI'}
+            </button>
+            <p className="compare-ai-cta-desc">
+              Confronta ingredienti, allergeni, additivi e compatibilità con il tuo profilo tramite Azure OpenAI.
+            </p>
+          </section>
+
+          {!aiLoading && aiError && (
+            <div className="alert error" role="alert">
+              <span className="alert-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="8" x2="12" y2="12" />
+                  <line x1="12" y1="16" x2="12.01" y2="16" />
+                </svg>
+              </span>
+              <div>
+                <span className="alert-title">Nota commento comparativo AI</span>
+                <p className="alert-body">{aiError}</p>
+              </div>
+            </div>
+          )}
+
+          {!aiLoading && activeAiComparison && (
+            <section className="card">
+              <div className="card-header">
+                <div className="meta-top">
+                  <span className="card-eyebrow">COMMENTO COMPARATIVO AI • AZURE OPENAI</span>
+                  <span
+                    className={
+                      activeAiComparison.comparison.preferredChoice === 'pareggio'
+                        ? 'tag-badge neutral'
+                        : 'tag-badge success'
+                    }
+                  >
+                    {activeAiComparison.comparison.preferredChoice === 'A'
+                      ? `Scelta consigliata: Prodotto A (${activeAiComparison.productAName})`
+                      : activeAiComparison.comparison.preferredChoice === 'B'
+                        ? `Scelta consigliata: Prodotto B (${activeAiComparison.productBName})`
+                        : 'Sostanziale parità'}
+                  </span>
+                </div>
+                <h3 className="card-title">{activeAiComparison.comparison.headline}</h3>
+                <p className="card-subtitle">
+                  {activeAiComparison.comparison.comparisonSummary}
+                </p>
+              </div>
+
+              {activeAiComparison.comparison.keyDifferences?.length > 0 && (
+                <div className="detail-section">
+                  <h4>Differenze principali rilevate</h4>
+                  <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem' }}>
+                    {activeAiComparison.comparison.keyDifferences.map((diff, idx) => (
+                      <li key={idx} style={{ marginBottom: '0.3rem' }}>
+                        {diff}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {activeAiComparison.comparison.profileNote && (
+                <div className="alert info section-divider" role="status">
+                  <div>
+                    <span className="alert-title">Compatibilità con il tuo profilo</span>
+                    <p className="alert-body">{activeAiComparison.comparison.profileNote}</p>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </>
       )}
     </>
   );

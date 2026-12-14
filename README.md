@@ -1,4 +1,4 @@
-SpesaScan 🛒🔍
+# SpesaScan 🛒🔍
 
 Lettura e confronto intelligente delle etichette alimentari
 

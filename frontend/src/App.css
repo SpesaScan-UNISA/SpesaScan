@@ -1728,3 +1728,53 @@ body {
     display: none;
   }
 }
+
+/* Single-line status badge in compare dropdown */
+.compare-dropdown-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.compare-dropdown-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compare-dropdown-item > span:last-child,
+.compare-dropdown-item .status-badge,
+.compare-dropdown-item .tag-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* Enforce single-line badge on all dropdown item spans */
+/* Enforce single-line badge on all dropdown item spans */
+.compare-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.compare-dropdown-item > span:first-child,
+.compare-dropdown-item-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.compare-dropdown-item > span:first-child > span:first-child,
+.compare-dropdown-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compare-dropdown-item > span:last-child,
+.compare-dropdown-item .status-badge,
+.compare-dropdown-item .tag-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

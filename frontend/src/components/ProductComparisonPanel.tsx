@@ -622,63 +622,6 @@ export function ProductComparisonPanel({
     };
   }, [rightProduct, userProfile, rightCleanIngredients, rightAllergens]);
 
-  const comparisonSummary = useMemo(() => {
-    if (!leftProduct || !rightProduct) return null;
-
-    const leftAllergensCount = leftAllergens.length;
-    const rightAllergensCount = rightAllergens.length;
-    const leftAdditivesCount = leftProduct.additivesDetected?.length || 0;
-    const rightAdditivesCount = rightProduct.additivesDetected?.length || 0;
-
-    const highlights: string[] = [];
-
-    if (leftAllergensCount !== rightAllergensCount) {
-      const cleaner =
-        leftAllergensCount < rightAllergensCount ? leftProduct.productName : rightProduct.productName;
-      highlights.push(
-        `${cleaner} presenta meno allergeni dichiarati (${Math.min(
-          leftAllergensCount,
-          rightAllergensCount
-        )} contro ${Math.max(leftAllergensCount, rightAllergensCount)}).`
-      );
-    } else {
-      highlights.push(`Entrambi i prodotti dichiarano ${leftAllergensCount} allergeni.`);
-    }
-
-    if (leftAdditivesCount !== rightAdditivesCount) {
-      const cleaner =
-        leftAdditivesCount < rightAdditivesCount ? leftProduct.productName : rightProduct.productName;
-      highlights.push(
-        `${cleaner} contiene meno additivi (${Math.min(
-          leftAdditivesCount,
-          rightAdditivesCount
-        )} contro ${Math.max(leftAdditivesCount, rightAdditivesCount)}).`
-      );
-    } else {
-      highlights.push(`Entrambi i prodotti contengono ${leftAdditivesCount} additivi rilevati.`);
-    }
-
-    if (leftEvaluation && rightEvaluation && leftEvaluation.status !== rightEvaluation.status) {
-      const rank: Record<CompatibilityStatus, number> = {
-        compatible: 3,
-        warning: 2,
-        unknown: 1,
-        incompatible: 0,
-      };
-      if (rank[leftEvaluation.status] > rank[rightEvaluation.status]) {
-        highlights.push(
-          `${leftProduct.productName} risulta più adatto al tuo profilo alimentare rispetto a ${rightProduct.productName}.`
-        );
-      } else if (rank[rightEvaluation.status] > rank[leftEvaluation.status]) {
-        highlights.push(
-          `${rightProduct.productName} risulta più adatto al tuo profilo alimentare rispetto a ${leftProduct.productName}.`
-        );
-      }
-    }
-
-    return highlights;
-  }, [leftProduct, rightProduct, leftAllergens, rightAllergens, leftEvaluation, rightEvaluation]);
-
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiResultState, setAiResultState] = useState<{
@@ -792,41 +735,21 @@ export function ProductComparisonPanel({
         </div>
       </section>
 
-      {leftProduct && rightProduct && comparisonSummary && (
+      {leftProduct && rightProduct && (
         <>
-          <div className="alert info" role="status">
-            <span className="alert-icon" aria-hidden="true">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              </svg>
-            </span>
-            <div style={{ width: '100%' }}>
-              <span className="alert-title">Sintesi del confronto</span>
-              <p className="alert-body">{comparisonSummary.join(' ')}</p>
-              <div className="action-row" style={{ marginTop: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleGenerateAiComparison()}
-                  disabled={aiLoading}
-                >
-                  {aiLoading
-                    ? 'Generazione commento AI in corso...'
-                    : activeAiComparison
-                      ? 'Rigenera commento comparativo AI'
-                      : 'Genera commento comparativo con AI'}
-                </button>
-              </div>
-            </div>
+          <div className="action-row" style={{ marginTop: '0.25rem', marginBottom: '1rem' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleGenerateAiComparison()}
+              disabled={aiLoading}
+            >
+              {aiLoading
+                ? 'Generazione commento AI in corso...'
+                : activeAiComparison
+                  ? 'Rigenera commento comparativo AI'
+                  : 'Genera commento comparativo con AI'}
+            </button>
           </div>
 
           {!aiLoading && aiError && (

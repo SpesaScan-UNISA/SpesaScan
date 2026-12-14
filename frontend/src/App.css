@@ -1781,11 +1781,12 @@ body {
 
 /* Compact full-width AI comparison CTA box */
 .card.compare-ai-cta-box {
+  margin-top: 1.35rem;
   padding: 1rem 1.35rem;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1.25rem;
+  justify-content: flex-start;
+  gap: 1rem;
   flex-wrap: wrap;
 }
 
@@ -1800,11 +1801,5 @@ body {
   font-size: 0.9rem;
   line-height: 1.45;
   color: var(--color-text-muted);
-  text-align: right;
-}
-
-@media (max-width: 680px) {
-  .compare-ai-cta-desc {
-    text-align: left;
-  }
+  text-align: left;
 }
